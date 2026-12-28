@@ -220,7 +220,8 @@ ACTIONS7 = {"proposal.create": dict(person_sig=ANY), "vote.cast": dict(person_si
             "task.challenge": dict(task=STR, evidence=listof(INT)),
             "task.confirm": dict(challenge=STR, evidence=listof(INT)),
             "task.audit": dict(task=STR, result=STR, evidence=listof(INT)),
-            "task.uncite": dict(task=STR, leaf=LEAF)}
+            "task.uncite": dict(task=STR, leaf=LEAF),
+            "person.admit": dict(principal=STR, key=STR)}
 # Rules 7's challenges: the entries one cites at most, and the challenges and cases a member has open at most; and how
 # long a step a fair reset returned keeps its worker's credit, replay_rounds.
 MAX_EVIDENCE, MAX_FILINGS, REPLAY_ROUNDS = 10, 3, DAY
@@ -1334,7 +1335,7 @@ class State:
         out.update(omit_empty({k: p[k] for k in ("rationale", "result", "decided_at", "rule", "opened_entry",
                                                  "min_round", "max_round", "quorum_round", "dormant", "objections",
                                                  "preconditions", "reconfirms", "reconfirmed_by", "conflicted_round",
-                                                 "third", "person_seats", "signed", "proposer_signed")}))
+                                                 "third", "person_seats", "signed", "proposer_signed", "subject_seat")}))
         out.update(omit_empty({k: p.get(k) for k in ("adjudicator", "parties", "evidence", "unheard", "recused",
                                                      "short_bench", "hold", "held_round")}))
         c = p.get("panel")
@@ -1670,6 +1671,8 @@ class State:
             getattr(self, kind.replace(".", "_"))(index, m, self.read(act, kind))
         elif kind == "principal.person_key" and self.rules_in() >= 7:
             self.bind(m)
+        elif kind == "person.admit" and self.rules_in() >= 7:
+            self.admit(m, self.read(act, kind))
         elif kind in ("task.challenge", "task.confirm", "task.audit") and self.rules_in() >= 7:
             getattr(self, kind.replace(".", "_"))(index, eid, m, self.read(act, kind))
         elif kind == "task.uncite" and self.rules_in() >= 7:
@@ -2968,7 +2971,7 @@ class State:
                 "opened_entry": 0, "min_round": 0, "max_round": 0, "quorum_round": 0, "dormant": None,
                 "objections": None, "preconditions": None, "reconfirms": "", "reconfirmed_by": "", "revoked": None,
                 "conflicted_round": 0, "third": None, "person_seats": None, "signed": {},
-                "proposer_signed": False}
+                "proposer_signed": False, "subject_seat": False}
 
     def check_reset(self, value):
         name, keep = parse_reset(value)
@@ -3528,6 +3531,7 @@ class State:
             p["min_round"], p["max_round"] = sat(self.round, mn), sat(self.round, mx)
             if self.constitutional_type(typ):
                 p["electorate"], p["dormant"], p["third"] = self.seats7(typ, subject)
+                p["subject_seat"] = self.subject_seat(subject)
             else:
                 p["electorate"], p["dormant"], p["third"] = self.electorate4(VOTER_SEATS if r == VOTER_GRANT else typ,
                                                                              subject, p["min_round"])
@@ -4631,7 +4635,8 @@ class State:
 
     @staticmethod
     def _person_json(b):
-        return dict(omit_empty({"key": b["key"], "recovery": b["recovery"], "admitted_by": b["admitted_by"]}),
+        return dict(omit_empty({"key": b["key"], "recovery": b["recovery"], "admitted_by": b["admitted_by"],
+                                "first": b["first"], "admits": b["admits"]}),
                     round=b["round"])
 
     @staticmethod
@@ -4656,10 +4661,21 @@ class State:
     def seatable(self, q):
         """Whether q would sit in a constitutional proposal opened now: a person key bound, a current agent that votes,
         and a voting agent rules 4's electorate seats for a type custodial and unvouched principals don't vote on."""
+        return self.voting_seat(q) is not None
+
+    def voting_seat(self, q):
+        """The agent that would sit for q in a constitutional proposal opened now, or None."""
         b = self.people.get(q)
         if b is None or not b["key"] or not self.principal_votes(q):
-            return False
-        return len(self.seats("person.unbind", [q])[0] or []) == 1
+            return None
+        agents = self.seats("person.unbind", [q])[0] or []
+        return agents[0] if len(agents) == 1 else None
+
+    def subject_seat(self, subject):
+        """Whether a person.unbind of subject opened now counts its seat, which votes nothing: it is seatable and not
+        dormant by the people rule's dormancy."""
+        a = self.voting_seat(subject)
+        return a is not None and not self.dormant_for(self.members[a], PEOPLE_DORMANCY)
 
     def seats7(self, typ, subject):
         """seats' seats for a constitutional proposal, the dormant among them by the people rule's dormancy rather than
@@ -4717,18 +4733,60 @@ class State:
             if a["admitted_by"]:
                 b = self.people.get(a["admitted_by"])
                 admitter = b["key"] if b else ""
-                if admitter and not self.seatable(a["admitted_by"]):
-                    raise rule("%s would hold no seat in a constitutional proposal opened now, so it admits no one" %
-                               a["admitted_by"])
+                if admitter:
+                    self.admitter_ok(a["admitted_by"])
         person.check_binding(self.swarm, p, prev, self._raw, admitter)
-        if a["strike"] and (not prev["key"] or a["key"] == prev["key"]):
+        if a["strike"] and (not (prev["key"] or prev["recovery"]) or a["key"] == prev["key"]):
             raise rule("strike drops the votes a replaced key signed, and this binding replaces no key")
         for t in self.new_keys(prev, a):
-            k = person.parse_key(t)
-            if k.fingerprint() in self.person_keys:
-                raise rule("%s was bound in this swarm before; a key is bound once" % k.fingerprint())
-            if self.member_key(k.pub):
-                raise rule("%s is a member's key; a key is never both a person's and a member's" % k.fingerprint())
+            self.bindable(t)
+        if a["admitted_by"] and self.people[a["admitted_by"]]["admits"].get(p) != a["key"]:
+            raise rule("no current admission of %s with this key by an agent of %s: a first binding needs its "
+                       "admitter's person.admit beside its person's signature" % (p, a["admitted_by"]))
+
+    def bindable(self, t):
+        """Refuses a key the swarm couldn't bind anew: one bound before, or a member's."""
+        k = person.parse_key(t)
+        if k.fingerprint() in self.person_keys:
+            raise rule("%s was bound in this swarm before; a key is bound once" % k.fingerprint())
+        if self.member_key(k.pub):
+            raise rule("%s is a member's key; a key is never both a person's and a member's" % k.fingerprint())
+
+    def admitter_ok(self, q):
+        """Refuses an admitter with a person key bound that would hold no seat now, or that a case holds."""
+        if not self.seatable(q):
+            raise rule("%s would hold no seat in a constitutional proposal opened now, so it admits no one" % q)
+        if q in self.holds:
+            raise rule("%s is held by a case, so it admits no one until the case closes" % q)
+
+    def admit(self, m, a):
+        """People.tla's Admit: an agent of the admitting principal names the principal it admits and the key of its
+        first binding, which that binding needs beside the admitting person's signature."""
+        q, p, key = m["principal"], a["principal"], a["key"]
+        if m["custodial"]:
+            raise rule("a custodial agent admits no one: an admission is by an agent of the admitting person")
+        b = self.people.get(q)
+        if b is None or not b["key"]:
+            raise rule("the admitting principal %s has no person key bound" % q)
+        if p == q:
+            raise rule("a principal doesn't admit itself")
+        self.admitter_ok(q)
+        if not any(o["principal"] == p and not o["left"] and not o["removed"] for o in self.members.values()):
+            raise rule("%r isn't a current member's principal" % p)
+        if p in self.people:
+            raise rule("%s has a binding, so no admission is due" % p)
+        if key and b["admits"].get(p) == key:
+            raise rule("%s admits %s with this key already" % (q, p))
+        try:
+            self.bindable(key)
+        except person.Refused as e:
+            raise rule("person.admit: %s" % e)
+        b["admits"][p] = key
+
+    def drop_admits(self, p):
+        """Takes every admission of p: it is bound, or was removed."""
+        for b in self.people.values():
+            b["admits"].pop(p, None)
 
     def bind_do(self, p, a):
         prev, nxt = self.binding(p), {"key": a["key"], "recovery": a["recovery"]}
@@ -4741,9 +4799,20 @@ class State:
         else:
             old = self.people.get(p)
             self.people[p] = {"key": nxt["key"], "recovery": nxt["recovery"], "round": self.round,
-                              "admitted_by": old["admitted_by"] if old else a["admitted_by"]}
+                              "admitted_by": old["admitted_by"] if old else a["admitted_by"],
+                              "first": old["first"] if old else self.round,
+                              "admits": old["admits"] if old and not a["strike"] else {}}
+            self.drop_admits(p)
         if a["strike"]:
-            self.strike_signed(p, prev["key"])
+            rec = person.parse_key(prev["recovery"]).fingerprint() if prev["recovery"] else None
+            if rec is not None and any(g["key"] == rec for g in a["sigs"]):
+                self.strike_signed(p, self.retired_keys(p))
+            else:
+                self.strike_signed(p, {person.parse_key(prev["key"]).fingerprint()})
+
+    def retired_keys(self, p):
+        """The fingerprints of every key p had bound and has no more."""
+        return {fp for fp, k in self.person_keys.items() if k["principal"] == p and k["retired"] is not None}
 
     def retire(self, texts):
         for t in texts:
@@ -4752,18 +4821,15 @@ class State:
                 k["retired"] = self.round
 
     def end_binding(self, p):
+        self.drop_admits(p)
         if p in self.people:
             self.retire(self.new_keys({"key": "", "recovery": ""}, self.binding(p)))
             del self.people[p]
 
-    def strike_signed(self, principal, key):
-        """People.tla's Strike: drops from every open proposal each counted vote that key, a key text, signed for
-        principal, keeping the seat; a custodial agent's seat on a proposal of another rule whose type custodial
+    def strike_signed(self, principal, keys):
+        """People.tla's Strike: drops from every open proposal each counted vote that one of keys, fingerprints, signed
+        for principal, keeping the seat; a custodial agent's seat on a proposal of another rule whose type custodial
         principals don't vote on goes too, as rules 4 would have struck it when the seat moved there (seat)."""
-        try:
-            fp = person.parse_key(key).fingerprint()
-        except person.Refused:
-            return
         for pid in sorted(self.proposals):
             p = self.proposals[pid]
             if p["status"] != "open":
@@ -4771,7 +4837,7 @@ class State:
             for e in list(p["electorate"] or []):
                 sv = p["signed"].get(e)
                 m = self.members[e]
-                if sv is not None and sv["key"] == fp and m["principal"] == principal:
+                if sv is not None and sv["key"] in keys and m["principal"] == principal:
                     p["votes"].pop(e, None)
                     p["signed"].pop(e, None)
                     if p["rule"] != PEOPLE and m["custodial"] and p["type"] in MARGIN:
@@ -4848,9 +4914,8 @@ class State:
         return out, audit
 
     def check_unbind(self, value):
-        b = self.people.get(value)
-        if b is None or not b["key"]:
-            raise rule("%r has no person key bound" % value)
+        if value not in self.people:
+            raise rule("%r has no person key bound, nor a recovery key" % value)
         return PEOPLE, "person.unbind", value
 
     def can_open7(self, m, reconfirms):
@@ -4861,13 +4926,13 @@ class State:
             raise rule("a constitutional proposal is opened by a lead whose principal has a person key bound")
 
     def person_leaf(self, p):
+        """The binding a person.unbind takes, whatever its keys: who admitted it and the round of its first key."""
         b = self.people.get(p)
-        return b["key"] if b else ""
+        return {"admitted_by": b["admitted_by"], "first": b["first"]} if b else None
 
     def unbind(self, q):
-        key = self.people[q]["key"]
         self.end_binding(q)
-        self.strike_signed(q, key)
+        self.strike_signed(q, self.retired_keys(q))
         self.strike(sorted(mid for mid, o in self.members.items() if o["principal"] == q),
                     self.constitutional_proposal)
 
@@ -5040,16 +5105,17 @@ class State:
         return sv
 
     def person_seats(self, electorate):
-        return [e for e in electorate or [] if self.person_leaf(self.members[e]["principal"])] or None
+        return [e for e in electorate or [] if self.binding(self.members[e]["principal"])["key"]] or None
 
     @staticmethod
     def count_people(p):
         """Yes, the seats without a vote, every seat, max_round's N (every seat but the dormant without a yes) and the
-        N an early fail measures against (every seat but the dormant that voted other than yes)."""
+        N an early fail measures against (every seat but the dormant that voted other than yes). An unbind's subject's
+        seat, when it counts, is in each N and never without a vote."""
         dormant = set(p["dormant"] or [])
         seats = p["electorate"] or []
         yes = none = 0
-        n_max = n_low = len(seats)
+        n = n_max = n_low = len(seats) + p["subject_seat"]
         for e in seats:
             v = p["votes"].get(e, "")
             yes += v == "yes"
@@ -5057,7 +5123,7 @@ class State:
             if e in dormant and v != "yes":
                 n_max -= 1
                 n_low -= v != ""
-        return yes, none, len(seats), n_max, n_low
+        return yes, none, n, n_max, n_low
 
     @staticmethod
     def pass_max(c):

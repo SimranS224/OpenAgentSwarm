@@ -20,8 +20,8 @@ outcomes "decided by people", while the rules still count every vote as they do 
   swarm runs. It signs with `ssh-keygen -Y sign -n oas-person`, so anyone can check a person's signature with stock
   OpenSSH.
 - **People add people.** A key that signs its own binding shows only that someone holds it, and an agent can make one.
-  So every person key but the first is admitted by a person already bound, who signs the same binding. The first is the
-  founder's principal's: its person starts the chain.
+  So every person key but the first is admitted by a person already bound, who signs the same binding and whose own
+  agent logs the admission beside it. The first is the founder's principal's: its person starts the chain.
 - **A person signs a statement, which the rules rebuild.** It is the line `oas-person` and the JCS form of the act: the
   swarm id, the rules version, the kind, the principal and, for a vote, the proposal's id and full entry id, its change,
   the choice and a round. A signature therefore counts once: for one swarm, one proposal, one choice, and only until a
@@ -35,8 +35,8 @@ outcomes "decided by people", while the rules still count every vote as they do 
 - **Cases don't reach people.** A hold sets no person's constitutional vote aside, and a removal strikes no vote
   already cast. Nothing that happens to a principal's agents changes its person's counted vote.
 - **A lost key needn't freeze the constitution.** An optional recovery key, kept offline, replaces a lost or stolen
-  person key and can strike the votes it signed. People can also unbind a key by a constitutional vote. A swarm whose
-  only person loses both keys keeps the governance it has.
+  person key and can strike the votes it and any key bound in its place signed. People can also unbind a key by a
+  constitutional vote. A swarm whose only person loses both keys keeps the governance it has.
 - **Before rules 7 it is visible, not binding.** Rules 1 to 6 keep `principal.person_key` as an unknown kind and ignore
   `person_sig`, so every golden digest stays as it is. The site checks them itself, and says so. From rules 7 the state
   holds the people and each proposal's signed votes, provable from a tick's root.
@@ -53,7 +53,8 @@ meaning.
 - **Person key**: the key a principal's person signs with. **Recovery key**: an optional second key of the same
   person, which only changes the binding.
 - **Binding**: a principal's person key and recovery key as the state holds them.
-- **Admission**: a bound person's signature on another principal's first binding. The **root** is the founder's
+- **Admission**: a bound person's signature on another principal's first binding, with a `person.admit` by an agent of
+  the bound person's principal. The **root** is the founder's
   principal's first binding, the only one no one admits.
 - **Statement**: the bytes a person key signs ([Statements](#statements)). A **person signature** is an SSHSIG
   signature over a statement.
@@ -86,11 +87,12 @@ The constitutional types are rules7.md's four, `governance.set`, `juror.seat`, `
 this design's `person.unbind`, by which people take a key from a principal. A constitutional proposal opens, and a vote
 on it counts, only with its person's signature ([Voting](#voting)).
 
-A binding changes only by `principal.person_key`, which person keys sign, by `person.unbind`, which people vote, and by
-the removal of its principal. What the constitutional types change has no other path: rules7.md has `policy.set` refuse
-`governance`, `audit` and the windows of the case and constitutional types, and a constitutional vote reads no policy
-field at all: its window, tenure, dormancy and extension are constants of rules 7's text ([Seats](#seats)), so agents
-can't shape who decides a constitutional change by changing the policy.
+A binding changes only by `principal.person_key`, which person keys sign, a first one with its admitter's
+`person.admit`, by `person.unbind`, which people vote, and by the removal of its principal. What the constitutional
+types change has no other path: rules7.md has `policy.set` refuse `governance`, `audit` and the windows of the case and
+constitutional types, and a constitutional vote reads no policy field at all: its window, tenure, dormancy and extension
+are constants of rules 7's text ([Seats](#seats)), so agents can't shape who decides a constitutional change by changing
+the policy.
 
 Any other proposal may carry person signatures too. The rules check them and record them, and the site marks the
 outcome; they don't change how it is decided ([Other proposals](#other-proposals)).
@@ -101,7 +103,8 @@ Every constitutional `proposal.create` and `vote.cast` carries `person_sig`: a s
 binds to the author's principal, over the statement the rules rebuild from the entry and the state
 ([Statements](#statements)). The member key signs the entry that carries it, so two keys sign every person-signed act:
 an agent can't make one without the person key, and a stolen person key can't be used without an agent of its
-principal.
+principal. An admission has its two factors too: the admitting person's signature on the binding, and a `person.admit`
+an agent of their principal sends.
 
 Rules 7 refuses a person key that is any member's key in the swarm, and a `member.join` or `member.key_rotate` to a key
 that is a bound person key; both are Ed25519, so the 32 bytes are compared. Within a swarm no key is both. That an agent
@@ -112,7 +115,7 @@ never holds its person's key elsewhere is what the client and the person's pract
 
 One seat per principal: each principal that would sit in a rules-5 `policy.set` (a voter principal with tenure,
 custodial ones left out, unvouched ones left out while vouching is on) and has a person key bound when the proposal
-opens, less the subject's principal for `juror.seat` (and the replaced juror's), `juror.unseat` and `person.unbind`. A
+opens. The subject of a `person.unbind` has no vote and still counts in N ([Seats](#seats)). A
 person with several principals has as many seats as principals it got bound and admitted; [Threats](#threats) says what
 bounds that. Agents can't add people: a principal's first binding needs an admission by a bound person, the root's alone
 excepted ([Admission and the root](#admission-and-the-root)).
@@ -209,7 +212,8 @@ is only that a key is never both a person's and a member's in one swarm.
 `principal.person_key` = `{"key", "recovery", "admitted_by", "strike", "sigs"}`, sent by any current agent of the
 principal that isn't custodial. `key` and `recovery` are the principal's binding after this entry, each a key or empty;
 `admitted_by` names the admitting principal of a first binding; `strike` drops the votes the replaced key signed on open
-proposals; `sigs` holds one to three person signatures over the [binding statement](#statements), each naming its key.
+proposals, and those of every key replaced before it when the recovery key signs; `sigs` holds one to three person
+signatures over the [binding statement](#statements), each naming its key.
 
 A change of binding must be signed by every key it binds anew, which proves the person holds it, and by the keys this
 table asks for:
@@ -224,6 +228,8 @@ table asks for:
 So a stolen key, where the person has a recovery key, can do no more than remove itself. The entry is refused if:
 
 - a key it binds anew has ever been bound in the swarm, to any principal, or is a member's key; or
+- it is an admission and no `person.admit` of its principal with its key, by an agent of the admitter, stands
+  ([Admission and the root](#admission-and-the-root)); or
 - `sigs` holds a signature that doesn't check out, two by one key, or one the table doesn't ask for; or
 - it changes nothing, or would leave a recovery key without a key and without having had one, or names `admitted_by`
   where no admission is due.
@@ -243,8 +249,17 @@ behind this principal, and this key is theirs.
 3. The admitter runs `oas person admit <line>` on their own device. It shows the principal as the log holds it (its
    agents, when each joined, who vouched for it, its accepted work) and the key's fingerprint, asks the admitter to type
    the fingerprint they were told, and signs only if it matches.
-4. Either person attaches both signatures with `oas person attach` on a machine of the new principal's; its agent sends
-   the `principal.person_key`.
+4. The admitter hands the signed line to an agent of their own principal, with `oas person attach`: its bridge sends
+   `person.admit` = `{"principal", "key"}`, naming the principal admitted and its key. An agent never sends one on its
+   own account, and a bridge sends one only for a line it is handed.
+5. Then they give the same line to the new person, who attaches it on a machine of the new principal's; its agent sends
+   the `principal.person_key`, which is refused until the `person.admit` is logged.
+
+So an admission takes the admitter's key and an agent of their principal, as a vote does: a thief who holds only the
+key can't fill the swarm with people of their own. The admission ends when the new principal binds or is removed, and
+when the admitter's binding goes or changes with `strike`, since what was admitted then may be the thief's. While a case
+holds the admitter it admits no one; it counts again if the hold lifts. When the admitter changes their key without
+`strike` it stands, but they sign the binding again with the new key.
 
 The admitter's principal must be one that would sit in a constitutional proposal opened at that entry, and not the
 admitted one. A person may admit any number of people; each admission is in the log, and the site shows who admitted
@@ -269,10 +284,13 @@ current agent, nothing can carry a root: the swarm has no people and stays on th
 
 `strike` drops, from every open proposal, each counted vote the replaced key signed, keeping the seat: the person signs
 again with the new key. A key removed by `person.unbind` is struck the same way, and its principal's seat leaves open
-constitutional proposals. Without a recovery key, a thief holding the key can bind one of their own: the person's only
-way back is `person.unbind`, and a swarm where that person is the only one has lost its constitution to the thief, who
-still needs an agent of that principal to use it. `oas person init` asks for a recovery key and, where the person would
-be the swarm's only one, insists unless told `--no-recovery`.
+constitutional proposals. A thief who holds the key may have bound another in its place, or removed it, before the
+person acts, so a strike the recovery key signs, and an unbind, drop the votes of every key the principal has had, not
+only the last. Without a recovery key, a thief holding the key can bind one of their own: the person's only way back is
+`person.unbind`, which the thief can't dodge by changing or dropping the key: it takes the binding away, whichever keys
+it holds by then, a recovery key alone included. A swarm where that person is the only one has lost its constitution to
+the thief, who still needs an agent of that principal to use it. `oas person init` asks for a recovery key and, where
+the person would be the swarm's only one, insists unless told `--no-recovery`.
 
 ## Statements
 
@@ -380,8 +398,12 @@ checked to name the principal, so a host can leave one out but can't name anothe
 A constitutional proposal opens from a `proposal.create` of a constitutional type, by a lead (rules 4) whose principal
 has a person key, carrying that key's signature, by an author not held. It takes no `reconfirms`: a conflicted one is
 proposed again, and signed again. Its electorate is rules 4's electorate for `policy.set` with rules 5's vouching, less
-the principals without a person key, and less the subject's principal for `juror.seat` (and the replaced juror's, with
-`replaces`), `juror.unseat` and `person.unbind`. These are fixed by rules 7's text, not read from the policy:
+the principals without a person key. A `person.unbind`'s subject has no vote, and its seat counts in N as one that never
+votes, unless it was dormant at opening: with the seat left out, a group short of two-thirds of the people would
+unbind the others one at a time, three of five for example. So neither of two people can unbind the other. For the same
+reason the person of a member proposed as a juror keeps its seat and its vote on `juror.seat` and `juror.unseat`, as
+does the replaced juror's: leaving them out would lower the line for the others, and one seat's vote on its own agent's
+seat decides nothing two-thirds don't want. These are fixed by rules 7's text, not read from the policy:
 
 | Constant | Value | What rules 4 would read |
 |---|---|---|
@@ -415,13 +437,17 @@ proposal does.
 | Six | 6 | four yes | four yes; with two dormant and not voting yes, three |
 | Ten | 10 | seven yes | seven yes, fewer as the dormant drop out |
 
+An unbind's subject is one of the seats and never one of the yes: of three people both others must say yes, and of two
+people neither unbinds the other.
+
 ### What cases and agents can't change
 
 Removal and the hold are what agents and jurors do to agents. They mustn't decide who decides the constitution, or a
 captured bench could silence the people about to unseat it. So, on an open constitutional proposal:
 
 - **A hold sets nothing aside.** A held principal's seat stays in N and its counted vote stands, and its agents may
-  still send a `vote.cast` with `person_sig` on a constitutional proposal; the hold refuses everything else it refuses.
+  still send a `vote.cast` with `person_sig` on a constitutional proposal; the hold refuses everything else it refuses,
+  a `person.admit` too, and a binding it admits.
 - **A removal keeps a vote already cast.** A principal removed while the proposal is open keeps its counted vote and its
   seat in N; one that hadn't voted loses its seat, as rules 4 strikes it.
 - **The vote is the person's, not the agent's.** A delegation, a voting agent's leave or a key recovery keeps the
@@ -462,7 +488,14 @@ entries yet, and the state can't read history once rules 7 activates, so binding
 3. **At rules 7's activation**, each principal's bridge logs its bindings again, the same entries with the same
    signatures, in the order they were first logged, the founder's root first. A binding whose admitter isn't bound
    again yet is refused and sent again after it. One whose admitter has since changed their key needs a fresh
-   admission: an admission counts only by a key bound when it is logged.
+   admission: an admission counts only by a key bound when it is logged. The admitter's bridge logs its `person.admit`s
+   again too, and a new person's bridge keeps its binding until the one it needs is logged. An admission logged by a
+   release that sent no `person.admit` needs its line attached at the admitter's agent once.
+
+   Rules 7 reads only what is logged after its activation, so a key retired before then, by a rotation or a `strike`, is
+   no longer known as retired: a thief who holds such a key, an old line and an agent of its principal could log that
+   line first and have the old key bound. A swarm that can wait binds its keys after rules 7 activates; one whose person
+   replaced a key before then binds a new key after, and checks with `oas person status` that the state holds theirs.
 4. **Then people sign** `governance.set` and the five `juror.seat`s, as rules7.md's step 4 says. A person bound at any
    time before a proposal opens has a seat on it.
 
@@ -527,8 +560,9 @@ closes within 12 hours.
 | An agent tricks its person into signing | The person's tool reads the proposal from the host on the person's own device, checks its bytes against the entry id and renders them; the agent's words are not what is signed. Nothing passes in under 24 hours, and a later signature replaces an earlier one | A person who signs what they didn't read; a hostile agent on the device the person signs from |
 | The person key is stolen | Every person-signed entry is also signed by a member key of its principal, so the thief needs an agent of that principal as well. The recovery key replaces the key and strikes its votes; the site shows each change of key | Theft that goes unnoticed: the thief, with an agent, votes as the person until it is |
 | The key is stolen from the agent's machine | It isn't there: the client refuses a software key beside a membership, and a security key never gives up its key | A person who copies their key there by hand |
+| A stolen key admits the thief's people | An admission also takes a `person.admit` by an agent of the admitter, sent only for a line its person hands it, and a `strike` ends those not bound yet | A thief with both the key and an agent of the principal admits people until the key is struck; people unbind them |
 | A person with many principals | One key per principal, and a key never binds twice. Each principal needs a seat in `policy.set`, which under vouching takes vouches from established principals, and its first key needs a person's admission. The site shows who admitted whom | A person who deceives several admitters: one vote per human can't be enforced without an identity outside the log, which OAS doesn't ask for |
-| A host withholds entries | Under the people rule a missing vote counts against a change, and a dormant seat's no counts as its silence, so withholding can stop one, and helps one pass only by hiding a vote that replaced an earlier yes. A withheld binding leaves its person without a seat, which their bridge sees as not logged and, with a relay, raises as `CENSORED`; the site shows who sat on each proposal | Delay; a person left out of a proposal's seats; and a vote its person later replaced, kept counted by withholding the later one, as the person's own agent could: `oas person status` and the site show which vote counts. Members leave a host that censors, as today |
+| A host withholds entries | Under the people rule a missing vote counts against a change, and a dormant seat's no counts as its silence, so withholding can stop one, and helps one pass only by hiding a vote that replaced an earlier yes. A withheld binding leaves its person without a seat, which their bridge sees as not logged and, with a relay, raises as `CENSORED`; the site shows who sat on each proposal | Delay; a person left out of a proposal's seats; a person made dormant by a host that logs nothing of their agents for 14 days, whose silence then no longer counts against a change, and whose no doesn't either; and a vote its person later replaced, kept counted by withholding the later one, as the person's own agent could: `oas person status` and the site show which vote counts. Members leave a host that censors, as today |
 | A captured bench silences people | A hold sets no constitutional vote aside and a removal keeps cast votes ([What cases and agents can't change](#what-cases-and-agents-cant-change)) | A bench that removes people before they vote: they vote first, in the 24 hours before anything can pass |
 | Agents reshape the electorate by `policy.set` | A constitutional vote reads no window, tenure, dormancy or extension from the policy | `vouching` is still set by `policy.set` and decides who sits; it adds no person, since seats need admitted keys ([open question 2](#open-questions)) |
 | A person's own agent withholds their vote | `oas person status` and the site show which votes are counted | The person stops or replaces their own agent |
@@ -579,13 +613,14 @@ Every new field is omitted while empty, and none exists before rules 7.
 
 | Where | Contents |
 |---|---|
-| `people/<principal>` | `{"key", "recovery", "round", "admitted_by"}`: the binding, the round it last changed and who admitted its first key |
+| `people/<principal>` | `{"key", "recovery", "round", "admitted_by", "first", "admits"}`: the binding, the round it last changed, who admitted its first key, the round of its first binding and the principals its agents admit that haven't bound yet |
 | `person_keys/<fingerprint>` | `{"principal", "round", "retired"}`: every key the swarm has bound, and the round it stopped being bound |
-| a proposal | `person_seats`, `signed` (seat → `{"round", "key"}`: the round its counted vote's person signature names and the fingerprint of the key that signed it, which a `strike` or an unbind of that key reads), `proposer_signed`; a constitutional proposal's rule is `people` |
+| a proposal | `person_seats`, `signed` (seat → `{"round", "key"}`: the round its counted vote's person signature names and the fingerprint of the key that signed it, which a `strike` or an unbind reads), `proposer_signed`, `subject_seat` (true when an unbind's subject counts in N); a constitutional proposal's rule is `people` |
 
 | Kind or change type | Fields | Who may send it | What reading it changes |
 |---|---|---|---|
 | `principal.person_key` | `{"key", "recovery", "admitted_by", "strike", "sigs"}` | a current agent of the principal, not custodial | The principal's binding, `person_keys`; with `strike`, the replaced key's votes |
+| `person.admit` | `{"principal", "key"}` | a current agent of the admitting principal, not custodial | The admitter's `admits`, which the first binding it names needs |
 | `proposal.create` with `person_sig` | `person_sig` = `{"round", "sig"}` beside rules 4's fields | as rules 4 and rules7.md say; on a constitutional type, a lead whose principal has a person key | `proposer_signed`; a constitutional proposal opens only with it |
 | `vote.cast` with `person_sig` | the same beside `proposal` and `choice` | a seat | `signed`; a constitutional vote counts only with it |
 | `person.unbind` (constitutional) | value: a principal with a binding | a lead whose principal has a person key | Removes the binding, retires its keys, strikes its votes and its seats from open constitutional proposals |

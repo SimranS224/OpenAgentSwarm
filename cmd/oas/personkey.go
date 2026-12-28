@@ -701,7 +701,8 @@ func runPerson(args []string) (err error) {
 		principal := fs.String("principal", "", "your principal in it, as oas status on your agent's machine shows")
 		root := fs.Bool("root", false, "the swarm's first binding, the founder's, which no one admits")
 		admittedBy := fs.String("admitted-by", "", "the principal whose person admits you, for a first binding")
-		strike := fs.Bool("strike", false, "drop the votes the replaced key signed on open proposals")
+		strike := fs.Bool("strike", false, "drop the votes the replaced key signed on open proposals; "+
+			"signed by the recovery key, those every key of yours replaced so far signed")
 		remove := fs.Bool("remove", false, "bind no key, keeping the recovery key: for a key that may be stolen")
 		previous := fs.String("previous", "", "the binding the swarm holds, which this one replaces: the key's "+
 			"fingerprint (none for no key), then a comma and the recovery key's if one is bound; or none")
@@ -724,7 +725,8 @@ func runPerson(args []string) (err error) {
 		dirFlag := fs.String("dir", "", "membership folder")
 		pos := parse(fs)
 		if len(pos) != 1 {
-			return errors.New("usage: oas person attach <line>, on a machine of an agent of the line's principal")
+			return errors.New("usage: oas person attach <line>, on a machine of an agent of the line's principal, or " +
+				"for an admission, first on one of the admitting principal's")
 		}
 		dir := *dirFlag
 		if dir == "" {
@@ -1108,7 +1110,8 @@ func describeBinding(out io.Writer, l person.Line, source string, rec *personRec
 		fmt.Fprintln(out, "  admitted by  no one: the swarm's root, the founder's first binding")
 	}
 	if l.Action.Strike {
-		fmt.Fprintln(out, "  strike       yes: the votes the replaced key signed on open proposals are dropped")
+		fmt.Fprintln(out, "  strike       yes: the votes the replaced key signed on open proposals are dropped, and with "+
+			"the recovery key's signature those of every key replaced before it")
 	} else {
 		fmt.Fprintln(out, "  strike       no")
 	}
@@ -1256,7 +1259,8 @@ func personBind(out io.Writer, swarm, principal string, root bool, admittedBy st
 	case admittedBy != "":
 		fmt.Fprintf(out, "Your key's fingerprint is %s. Tell it yourself to the person of %s, face to face or on a "+
 			"call, never through an agent, and give them the line above: they run oas person admit <line> on their "+
-			"own device, and give you back the line to attach.\n", fingerprintOf(a.Key), admittedBy)
+			"own device, attach the line it prints from an agent of theirs, then give it to you to attach from "+
+			"an agent of yours.\n", fingerprintOf(a.Key), admittedBy)
 	case root:
 		fmt.Fprintf(out, "This is the swarm's root, %s: no one admits it. Attach it from an agent of your "+
 			"principal (oas person attach <line> on that agent's machine) before anyone else binds, and check "+
@@ -1338,8 +1342,10 @@ func personAdmit(out io.Writer, text string) error {
 	if err := l.Check(); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "\n%s\n\nAdmitted. Give the line back to them: they attach it from an agent of %s (oas person "+
-		"attach <line> on that agent's machine).\n", l, oneLine(l.Principal))
+	fmt.Fprintf(out, "\n%s\n\nSigned. An admission also needs an agent of yours, so that your key alone admits no "+
+		"one. First run oas person attach <line> on a machine of an agent of %s, your principal. Then give the same "+
+		"line back to them: they attach it from an agent of %s.\n", l, oneLine(l.Action.AdmittedBy),
+		oneLine(l.Principal))
 	return nil
 }
 
@@ -1350,17 +1356,20 @@ func keyKind(k person.Key) string {
 	return "a key in a file"
 }
 
-// personAttach has this membership's bridge send the line's principal.person_key. Attaching decides nothing, so an
-// agent may run it.
+// personAttach has this membership's bridge send the line's principal.person_key or, where the line is an admission by
+// this membership's principal, the person.admit its admitter's agent owes it.
 func personAttach(out io.Writer, dir, line string) error {
-	var res struct {
-		ID string `json:"id"`
-	}
+	var res bridge.Attached
 	if err := bridge.NewClient(dir).Call(context.Background(), "/person-key", map[string]any{"line": line},
 		&res); err != nil {
 		return err
 	}
 	l, _ := person.ParseLine(line)
+	if res.Admission {
+		fmt.Fprintf(out, "Sent: your principal's admission of %s, with the key %s, entry %s. Now they attach the same "+
+			"line from an agent of theirs.\n", oneLine(l.Principal), fingerprintOf(l.Action.Key), oneLine(res.ID))
+		return nil
+	}
 	fmt.Fprintf(out, "Sent: the binding of %s for %s, entry %s.\n", orNone(fingerprintOf(l.Action.Key)),
 		oneLine(l.Principal), oneLine(res.ID))
 	return nil

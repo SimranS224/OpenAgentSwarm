@@ -13,7 +13,10 @@ CONSTANTS
     Weapon,         \* "none", or a rule the design rejects: "two-thirds", rules 4's rule at max_round; "no-round",
                     \* statements without a round (no day's window, and a vote replaces any other); "no-admission", a
                     \* first binding needing no admission; "rules-4-cases", cases acting on a constitutional proposal
-                    \* as rules 4 acts on any other
+                    \* as rules 4 acts on any other; "no-admit", an admission by the person's signature alone;
+                    \* "subject-out", an unbind's N without its subject's seat; "unbind-key", an unbind that conflicts
+                    \* once its subject's key changed; "strike-last", a recovery key's strike of the last key's votes
+                    \* alone
     PreFixDormant,  \* the design's text before it took this model's rule: at max_round, N leaves out the dormant seats
                     \* that didn't vote, so a dormant seat's no counts; the rule leaves out the dormant seats without a
                     \* yes, and an early fail reads that N
@@ -51,9 +54,6 @@ Gk(p) == "G" \o p
 PersonKeys(p) == {Kk(p), Nk(p), Rk(p)}
 AgentKeys == {Gk(p) : p \in P}
 Keys == AgentKeys \cup UNION {PersonKeys(p) : p \in P}
-\* Keys whose holder signs any statement: the agents' and the faction's person's.
-AnyKeys == AgentKeys \cup UNION {PersonKeys(p) : p \in Fac}
-
 B(k, r) == [key |-> k, rec |-> r]
 NoBind == B(None, None)
 Prop(type, by, subj) == [type |-> type, by |-> by, subj |-> subj]
@@ -64,7 +64,7 @@ AllBound == [p \in P |-> B(Kk(p), IF p = "b" THEN Rk(p) ELSE None)]
 \* key (with a recovery key if in rec); rotate: persons who bind N in place of K, with strike or without; props: the
 \* constitutional proposals that may open, each once, by the lead `by` with its person's signature; mean: what each
 \* honest person signs on each ("turn": yes, then no); dormant: principals dormant at any opening; cases: what may be
-\* done to the principals in caseOn.
+\* done to the principals in caseOn. The scenarios of Theft add stolen keys and loyal agents.
 Sc ==
   CASE Scenario = "bind" ->            \* bindings from none: the root, admissions, rotations, agents' keys
          [init |-> NoneBound, first |-> P, rec |-> {"f", "b"}, rotate |-> {"a", "b"}, props |-> <<>>,
@@ -89,10 +89,27 @@ Sc ==
           mean |-> {<<"f", "p1", "yes">>, <<"a", "p1", "yes">>, <<"b", "p1", "yes">>,
                     <<"f", "p2", "no">>, <<"a", "p2", "no">>, <<"b", "p2", "no">>}, dormant |-> {},
           cases |-> {}, caseOn |-> {}]
-    [] Scenario = "one" ->             \* a swarm of one person: a change, and an unbind of its own key (N = 0)
+    [] Scenario = "dodge" ->           \* the people unbind the faction's key while it replaces or drops that key
+         [init |-> [p \in P |-> IF p = "b" THEN NoBind ELSE B(Kk(p), IF p = "x" THEN Rk(p) ELSE None)],
+          first |-> {}, rec |-> {}, rotate |-> {"x"}, props |-> ("p1" :> Prop("unbind", "f", "x")),
+          mean |-> {<<"f", "p1", "yes">>, <<"a", "p1", "yes">>}, dormant |-> {}, cases |-> {}, caseOn |-> {}]
+    [] Scenario = "stolen" ->          \* f's key is stolen, its agents aren't: b waits for an admission, x for its own
+         [init |-> [p \in P |-> IF p \in {"f", "a"} THEN B(Kk(p), None) ELSE NoBind], first |-> {"b"}, rec |-> {"b"},
+          rotate |-> {}, props |-> <<>>, mean |-> {}, dormant |-> {}, cases |-> {}, caseOn |-> {}]
+    [] Scenario = "theft" ->           \* b's key is stolen, with an agent of b: the thief votes and drops the key, and
+                                       \* b strikes with its recovery key
+         [init |-> AllBound, first |-> {}, rec |-> {}, rotate |-> {"b"}, props |-> ("p1" :> Prop("change", "x", None)),
+          mean |-> {<<"f", "p1", "no">>, <<"b", "p1", "no">>}, dormant |-> {}, cases |-> {}, caseOn |-> {}]
+    [] Scenario = "one" ->             \* a swarm of one person: a change, and an unbind of its own key (no yes)
          [init |-> [p \in P |-> IF p = Root THEN B(Kk(p), None) ELSE NoBind], first |-> {}, rec |-> {},
           rotate |-> {}, props |-> ("p1" :> Prop("change", "f", None)) @@ ("p2" :> Prop("unbind", "f", "f")),
           mean |-> {<<"f", "p1", "yes">>, <<"f", "p2", "yes">>}, dormant |-> {}, cases |-> {}, caseOn |-> {}]
+
+\* Keys in a thief's hands too, and the principals whose agents send only what their person means.
+Stolen == CASE Scenario = "stolen" -> {Kk("f")} [] Scenario = "theft" -> {Kk("b")} [] OTHER -> {}
+Loyal == IF Scenario = "stolen" THEN {"f"} ELSE {}
+\* Keys whose holder signs any statement: the agents', the faction's person's and the stolen ones.
+AnyKeys == AgentKeys \cup UNION {PersonKeys(p) : p \in Fac} \cup Stolen
 
 Ps == DOMAIN Sc.props
 Mean(p, id) == LET ms == {m \in Sc.mean : m[1] = p /\ m[2] = id} IN IF ms = {} THEN "" ELSE (CHOOSE m \in ms : TRUE)[3]
@@ -102,12 +119,16 @@ vars == <<s, w, signed, acts, last>>
 
 \* A counted vote: its signature's key and round, the choice, the round it was logged at, and the key bound to its
 \* principal then. maxr: the greatest round logged for each principal since its votes were last struck. kept (in w):
-\* the seats whose vote w logged.
+\* the seats whose vote w logged. silent: an unbind's subject had a seat and wasn't dormant, which N counts.
 NoVote == [key |-> None, r |-> 0, ch |-> "", at |-> 0, bk |-> None]
 NoProp == [st |-> "none", seats |-> {}, dorm |-> {}, votes |-> [p \in P |-> NoVote], maxr |-> [p \in P |-> 0],
-           open |-> 0, min |-> 0, max |-> 0, qr |-> 0, pre |-> None, kept |-> {}, n |-> 0, y |-> 0]
+           open |-> 0, min |-> 0, max |-> 0, qr |-> 0, pre |-> None, kept |-> {}, n |-> 0, y |-> 0,
+           silent |-> FALSE, first |-> None]
 NoAuth == [how |-> "", ok |-> FALSE]
-S0 == [round |-> 1, bind |-> Sc.init,
+\* first: the first key of each principal's binding, which names the binding, as a key is bound once. admits: the
+\* standing person.admit entries, <<admitter, principal, key>>. retired: the keys each principal has had and lost.
+S0 == [round |-> 1, bind |-> Sc.init, first |-> [p \in P |-> Sc.init[p].key], admits |-> {},
+       retired |-> [p \in P |-> {}],
        ever |-> UNION {{Sc.init[p].key, Sc.init[p].rec} \ {None} : p \in P},
        auth |-> [k \in Keys |-> IF \E p \in P : k \in {Sc.init[p].key, Sc.init[p].rec}
                                 THEN [how |-> IF k \in PersonKeys(Root) THEN "root" ELSE "admit", ok |-> TRUE]
@@ -136,14 +157,18 @@ Yes(c) == {q \in c.seats : c.votes[q].ch = "yes"}
 No(c) == {q \in c.seats : c.votes[q].ch = "no"}
 Out(c) == {q \in c.seats : c.votes[q].ch = ""}
 N4(c) == Cardinality(c.seats \ (c.dorm \cap Out(c)))
-NMax(c) == IF PreFixDormant THEN N4(c) ELSE Cardinality(c.seats \ (c.dorm \ Yes(c)))
-NLow(c) == IF PreFixDormant THEN Cardinality(c.seats) ELSE Cardinality(c.seats \ (c.dorm \cap No(c)))
+\* The subject's seat of an unbind: in N, and never a vote nor outstanding.
+SubjectCounts(c) == IF c.silent /\ Weapon # "subject-out" THEN 1 ELSE 0
+NAll(c) == Cardinality(c.seats) + SubjectCounts(c)
+NMax(c) == IF PreFixDormant THEN N4(c) ELSE Cardinality(c.seats \ (c.dorm \ Yes(c))) + SubjectCounts(c)
+NLow(c) == IF PreFixDormant THEN Cardinality(c.seats)
+           ELSE Cardinality(c.seats \ (c.dorm \cap No(c))) + SubjectCounts(c)
 Q(n) == Min2(CHOOSE q \in 1..(n + 1) : 4 * q * q >= 9 * n /\ (q = 1 \/ 4 * (q - 1) * (q - 1) < 9 * n), n \div 2 + 1)
 PassMax(c) ==
     LET y == Cardinality(Yes(c)) IN
     IF Weapon = "two-thirds" THEN N4(c) > 0 /\ y >= Q(N4(c)) /\ 3 * y >= N4(c) /\ y >= 2 * Cardinality(No(c))
     ELSE NMax(c) > 0 /\ 3 * y >= 2 * NMax(c)
-PassEarly(c) == c.seats # {} /\ 3 * Cardinality(Yes(c)) >= 2 * Cardinality(c.seats)
+PassEarly(c) == NAll(c) > 0 /\ 3 * Cardinality(Yes(c)) >= 2 * NAll(c)
 FailEarly(c) == 3 * (Cardinality(Yes(c)) + Cardinality(Out(c))) < 2 * NLow(c)
 Quorum(c) == IF Weapon = "two-thirds" THEN N4(c) > 0 /\ Cardinality(Yes(c)) >= Q(N4(c))
              ELSE NMax(c) > 0 /\ 3 * Cardinality(Yes(c)) >= 2 * NMax(c)
@@ -154,15 +179,20 @@ Quorum(c) == IF Weapon = "two-thirds" THEN N4(c) > 0 /\ Cardinality(Yes(c)) >= Q
 Drop(c, q) == [c EXCEPT !.votes[q] = NoVote, !.maxr[q] = 0]
 Unseat(c, q) == [Drop(c, q) EXCEPT !.seats = @ \ {q}, !.dorm = @ \ {q}]
 
-\* strike: the votes the replaced key k signed leave every open proposal, the seat staying.
-Strike(t, q, k) ==
-    LET hit(id) == t.props[id].st = "open" /\ t.props[id].votes[q].ch # "" /\ t.props[id].votes[q].key = k
+\* strike: the votes the keys ks signed leave every open proposal, the seat staying.
+Strike(t, q, ks) ==
+    LET hit(id) == t.props[id].st = "open" /\ t.props[id].votes[q].ch # "" /\ t.props[id].votes[q].key \in ks
     IN [t EXCEPT !.props = [id \in Ps |-> IF hit(id) THEN Drop(t.props[id], q) ELSE t.props[id]],
                  !.struck = @ \/ \E id \in Ps : hit(id)]
 
+\* The binding of q goes, with the admissions its agents logged: they end with it.
+NoBinding(t, q) ==
+    [t EXCEPT !.bind[q] = NoBind, !.first[q] = None, !.admits = {a \in @ : a[1] # q},
+              !.retired[q] = @ \cup ({t.bind[q].key, t.bind[q].rec} \ {None})]
+
 \* person.unbind applied: the principal's binding goes, and its seat leaves every open proposal with its vote.
 Unbind(t, q) ==
-    [t EXCEPT !.bind[q] = NoBind,
+    [NoBinding(t, q) EXCEPT
               !.props = [id \in Ps |-> IF t.props[id].st = "open" THEN Unseat(t.props[id], q) ELSE t.props[id]]]
 
 Close(c, st) == [c EXCEPT !.st = st, !.n = NMax(c), !.y = Cardinality(Yes(c))]
@@ -174,7 +204,7 @@ Apply(t, id) ==
     IN IF d.type = "change"
        THEN IF t.gov = c.pre THEN [t EXCEPT !.gov = id, !.props[id] = Close(c, "applied")]
             ELSE [t EXCEPT !.props[id] = Close(c, "conflicted")]
-       ELSE IF c.pre # None /\ t.bind[d.subj].key = c.pre
+       ELSE IF c.pre # None /\ (IF Weapon = "unbind-key" THEN t.bind[d.subj].key ELSE t.first[d.subj]) = c.pre
             THEN [Unbind(t, d.subj) EXCEPT !.props[id] = Close(c, "applied")]
             ELSE [t EXCEPT !.props[id] = Close(c, "conflicted")]
 
@@ -195,10 +225,20 @@ Settle(t) == DecideIf(DecideIf(DecideIf(DecideIf(t, "p1"), "p2"), "p1"), "p2")
 BindSt(t, p, k1, r1, adm, stk) == [p |-> p, key |-> k1, rec |-> r1, prev |-> t.bind[p], adm |-> adm, strike |-> stk]
 First(t, p) == t.bind[p] = NoBind
 New(t, p, k1, r1) == {k1, r1} \ {t.bind[p].key, t.bind[p].rec, None}
-Signers(t, p, k1, r1, adm) ==
-    New(t, p, k1, r1) \cup
-        IF First(t, p) THEN (IF adm # None THEN {t.bind[adm].key} ELSE {})
-        ELSE IF t.bind[p].rec # None THEN {t.bind[p].rec} ELSE {t.bind[p].key}
+\* The sets of keys that may sign it, one of which must: a key removed while the recovery key stays is removed by
+\* either.
+SignerSets(t, p, k1, r1, adm) ==
+    LET b == t.bind[p] IN
+    {New(t, p, k1, r1) \cup o : o \in
+        IF First(t, p) THEN {IF adm # None THEN {t.bind[adm].key} ELSE {}}
+        ELSE IF b.rec = None THEN {{b.key}}
+        ELSE IF k1 = None /\ r1 = b.rec THEN {{b.rec}, {b.key}} ELSE {{b.rec}}}
+
+\* person.admit: an agent of q, which could admit now, names p, which has no binding, and the key of its first one.
+AdmitOK(t, q, p, k) ==
+    /\ q \in Seatable(t) /\ q \notin t.held /\ p # q /\ p \notin t.removed
+    /\ First(t, p) /\ k \notin t.ever /\ <<q, p, k>> \notin t.admits
+AdmitDo(t, q, p, k) == [t EXCEPT !.admits = {a \in @ : ~(a[1] = q /\ a[2] = p)} \cup {<<q, p, k>>}]
 
 \* The rules' checks: a change, keys new to the swarm, a first binding admitted (or the root while none is bound),
 \* no admission named where none is due. The signatures are checked by the action (Willing).
@@ -208,33 +248,41 @@ BindOK(t, p, k1, r1, adm, stk) ==
     /\ B(k1, r1) # t.bind[p]
     /\ (k1 # r1 \/ k1 = None)
     /\ New(t, p, k1, r1) \cap t.ever = {}
-    /\ (stk => k0 # None /\ k1 # k0)
+    /\ (stk => ~First(t, p) /\ k1 # k0)
     /\ IF First(t, p)
        THEN /\ k1 # None
             /\ IF adm = None THEN (p = Root /\ t.ever = {}) \/ Weapon = "no-admission"
-               ELSE adm \in Seatable(t) \ {p}
+               ELSE /\ adm \in Seatable(t) \ ({p} \cup t.held)
+                    /\ <<adm, p, k1>> \in t.admits \/ Weapon \in {"no-admission", "no-admit"}
        ELSE adm = None
 
 \* Ghost: how each key bound anew was authorized (the root, an admission, the principal's own key), and whether the
 \* authorizing key was bound when the entry was logged.
-BindDo(t, p, k1, r1, adm, stk) ==
+\* by are its signers. A binding left empty goes; p's admissions stand until it binds, and those p's agents logged go
+\* with a strike.
+BindDo(t, p, k1, r1, adm, stk, by) ==
     LET new == New(t, p, k1, r1)
         how == IF ~First(t, p) THEN "rotate" ELSE IF adm # None THEN "admit"
                ELSE IF p = Root /\ t.ever = {} THEN "root" ELSE "none"
         ok == CASE how = "admit" -> adm \in Seatable(t) \ {p} /\ t.bind[adm].key \in BoundKeys(t)
-                [] how = "rotate" -> (Signers(t, p, k1, r1, adm) \ new) \subseteq BoundKeys(t)
+                [] how = "rotate" -> (by \ new) \subseteq BoundKeys(t)
                 [] OTHER -> how = "root"
         t1 == [t EXCEPT !.bind[p] = B(k1, r1), !.ever = @ \cup new,
+                        !.first[p] = IF First(t, p) THEN k1 ELSE @,
+                        !.retired[p] = @ \cup ({t.bind[p].key, t.bind[p].rec} \ {k1, r1, None}),
+                        !.admits = {a \in @ : a[2] # p /\ (stk => a[1] # p)},
                         !.auth = [k \in Keys |-> IF k \in new THEN [how |-> how, ok |-> ok] ELSE t.auth[k]]]
-    IN Settle(IF stk THEN Strike(t1, p, t.bind[p].key) ELSE t1)
+        t2 == IF B(k1, r1) = NoBind THEN NoBinding(t1, p) ELSE t1
+        ks == IF t.bind[p].rec \in by /\ Weapon # "strike-last" THEN t2.retired[p] ELSE {t.bind[p].key}
+    IN Settle(IF stk THEN Strike(t2, p, ks) ELSE t2)
 
 \* Who signs a binding statement: an agent's key anything; the faction's person anything if it admits, else only
 \* bindings of its own keys; an honest person its own intended bindings, and admissions of other persons' first keys.
 Intends(q, st) ==
     \/ q \in Sc.first /\ st.prev = NoBind /\ st.key = Kk(q) /\ st.rec = (IF q \in Sc.rec THEN Rk(q) ELSE None)
-    \/ q \in Sc.rotate /\ st.prev.key = Kk(q) /\ st.key = Nk(q) /\ st.rec = st.prev.rec
+    \/ q \in Sc.rotate /\ st.prev # NoBind /\ st.prev.key \in {Kk(q), None} /\ st.key = Nk(q) /\ st.rec = st.prev.rec
 Willing(k, st) ==
-    \/ k \in AgentKeys
+    \/ k \in AgentKeys \cup Stolen
     \/ \E q \in Fac : k \in PersonKeys(q) /\
          (FactionAdmits \/ (st.p = q /\ q \in Sc.first \cup Sc.rotate /\
                             {st.key, st.rec} \subseteq PersonKeys(q) \cup {None}))
@@ -245,14 +293,20 @@ Willing(k, st) ==
 \* proposal.create of a constitutional type, by a lead with a person key and not held, with that key's signature.
 OpenOK(t, id, r) ==
     LET p == Sc.props[id].by IN
-    t.props[id].st = "none" /\ p \notin t.removed /\ p \notin t.held /\ t.bind[p].key # None /\ InWindow(t, r)
-\* Seats fixed at opening: rules 4's electorate with a person key, less an unbind's subject. pre: what it changes.
+    /\ t.props[id].st = "none" /\ p \notin t.removed /\ p \notin t.held /\ t.bind[p].key # None /\ InWindow(t, r)
+    /\ Sc.props[id].type = "unbind" => ~First(t, Sc.props[id].subj)
+\* Seats fixed at opening: rules 4's electorate with a person key, less an unbind's subject, whose seat counts in N
+\* unless dormant (silent). pre: what it changes, for an unbind the binding, not its key.
 OpenDo(t, id) ==
     LET d == Sc.props[id]
         seats == Seatable(t) \ (IF d.type = "unbind" THEN {d.subj} ELSE {})
     IN [t EXCEPT !.props[id] = [NoProp EXCEPT !.st = "open", !.seats = seats, !.dorm = seats \cap Sc.dormant,
+                                   !.first = IF d.type = "unbind" THEN t.first[d.subj] ELSE None,
+                                   !.silent = d.type = "unbind" /\ d.subj \in Seatable(t) \ Sc.dormant,
                                    !.open = t.round, !.min = t.round + MinW, !.max = t.round + MaxW,
-                                   !.pre = IF d.type = "change" THEN t.gov ELSE t.bind[d.subj].key]]
+                                   !.pre = IF d.type = "change" THEN t.gov
+                                             ELSE IF Weapon = "unbind-key" THEN t.bind[d.subj].key
+                                             ELSE t.first[d.subj]]]
 
 \* vote.cast with person_sig: from a seat (held or not), by its principal's bound key, within the signature's day,
 \* replacing a counted vote only with a greater round.
@@ -279,13 +333,13 @@ CaseProp(c, kind, p) ==
       [] kind = "recover" -> IF Weapon = "rules-4-cases" THEN Unseat(c, p) ELSE c
       [] OTHER -> IF Weapon = "rules-4-cases" THEN Drop(c, p) ELSE c
 CaseDo(t, kind, p) ==
-    Settle([t EXCEPT !.props = [id \in Ps |-> IF t.props[id].st = "open" THEN CaseProp(t.props[id], kind, p)
-                                              ELSE t.props[id]],
-                     !.held = IF kind = "hold" THEN @ \cup {p} ELSE @,
-                     !.cased = @ \cup {<<kind, p>>},
-                     !.removed = IF kind = "remove" THEN @ \cup {p} ELSE @,
-                     !.bind[p] = IF kind = "remove" THEN NoBind ELSE @,
-                     !.caseOnVote = @ \/ \E id \in Ps : t.props[id].st = "open" /\ t.props[id].votes[p].ch # ""])
+    LET t1 == IF kind = "remove" THEN [NoBinding(t, p) EXCEPT !.admits = {a \in @ : a[2] # p}] ELSE t IN
+    Settle([t1 EXCEPT !.props = [id \in Ps |-> IF t.props[id].st = "open" THEN CaseProp(t.props[id], kind, p)
+                                               ELSE t.props[id]],
+                      !.held = IF kind = "hold" THEN @ \cup {p} ELSE @,
+                      !.cased = @ \cup {<<kind, p>>},
+                      !.removed = IF kind = "remove" THEN @ \cup {p} ELSE @,
+                      !.caseOnVote = @ \/ \E id \in Ps : t.props[id].st = "open" /\ t.props[id].votes[p].ch # ""])
 
 -----------------------------------------------------------------------------
 (* Steps. Each entry is logged in s; w logs it too, if its rules take it there, except a vote the host withholds. *)
@@ -304,13 +358,25 @@ Entry(kind, p, sd, wd) ==
 \* p's agent sends a principal.person_key. The founder binds the root itself: its agent racing it with a key of its
 \* own is the residual Threats names, left out here.
 Bind(p, k1, r1, adm, stk) ==
-    LET st == BindSt(s, p, k1, r1, adm, stk)
-        inW == /\ BindOK(w, p, k1, r1, adm, stk) /\ BindSt(w, p, k1, r1, adm, stk) = st
-               /\ Signers(w, p, k1, r1, adm) = Signers(s, p, k1, r1, adm)
-    IN /\ BindOK(s, p, k1, r1, adm, stk)
-       /\ \A k \in Signers(s, p, k1, r1, adm) : Willing(k, st)
-       /\ ~(First(s, p) /\ adm = None /\ p = Root /\ s.ever = {} /\ k1 \notin PersonKeys(Root))
-       /\ Entry("bind", p, BindDo(s, p, k1, r1, adm, stk), IF inW THEN BindDo(w, p, k1, r1, adm, stk) ELSE w)
+    LET st == BindSt(s, p, k1, r1, adm, stk) IN
+    /\ BindOK(s, p, k1, r1, adm, stk)
+    /\ p \in Loyal => Intends(p, st)
+    /\ ~(First(s, p) /\ adm = None /\ p = Root /\ s.ever = {} /\ k1 \notin PersonKeys(Root))
+    /\ \E by \in SignerSets(s, p, k1, r1, adm) :
+         LET inW == /\ BindOK(w, p, k1, r1, adm, stk) /\ BindSt(w, p, k1, r1, adm, stk) = st
+                    /\ by \in SignerSets(w, p, k1, r1, adm)
+         IN /\ \A k \in by : Willing(k, st)
+            /\ Entry(IF stk /\ s.bind[p].rec \in by THEN "strike" ELSE "bind", p,
+                     BindDo(s, p, k1, r1, adm, stk, by), IF inW THEN BindDo(w, p, k1, r1, adm, stk, by) ELSE w)
+
+\* q's agent sends a person.admit of p with key k: a loyal one only where its person means it, another also any it
+\* can use, one whose binding a key bound to q would sign (the others change nothing a binding reads).
+Admit(q, p, k) ==
+    LET st(r1) == BindSt(s, p, k, r1, q, FALSE) IN
+    /\ AdmitOK(s, q, p, k)
+    /\ q \in Loyal => p \in Sc.first /\ k = Kk(p)
+    /\ \E r1 \in {None, Rk(p)} : Willing(s.bind[q].key, st(r1))
+    /\ Entry("admit", q, AdmitDo(s, q, p, k), IF AdmitOK(w, q, p, k) THEN AdmitDo(w, q, p, k) ELSE w)
 
 \* An honest person signs a vote they mean, with their bound key, at the swarm's round, on a proposal the host shows
 \* open, once for each choice and key (signing the same again would only renew its round); or the proposal.create of
@@ -368,6 +434,7 @@ Tick(r) ==
 Next ==
     \/ \E p \in P : \E k1 \in {None, Kk(p), Nk(p), Gk(p)}, r1 \in {None, Rk(p)}, adm \in P \cup {None},
                         stk \in BOOLEAN : Bind(p, k1, r1, adm, stk)
+    \/ \E q, p \in P : \E k \in {Kk(p), Gk(p)} : Admit(q, p, k)
     \/ \E p \in P, id \in Ps, ch \in {"yes", "no"} : SignVote(p, id, ch)
     \/ \E id \in Ps : SignPropose(id)
     \/ \E id \in Ps, r \in 1..Horizon : Open(id, r)
@@ -389,7 +456,7 @@ PeopleByPeople ==
     /\ ~FactionAdmits => BoundKeys(s) \cap AgentKeys = {}
 
 \* 2. An applied constitutional proposal has yes votes from two-thirds of its seats (those max_round's N counts:
-\* every seat but the dormant without a yes), each signed for that proposal and choice by the key bound to its
+\* every seat but the dormant without a yes, and an unbind's subject's), each signed for that proposal and choice by the key bound to its
 \* seat's principal when it was logged.
 GoodYes(id, q) ==
     LET v == s.props[id].votes[q] IN
@@ -399,7 +466,7 @@ ConstitutionalByPeople ==
     \A id \in Ps : s.props[id].st = "applied" =>
         LET c == s.props[id]
             y == Cardinality({q \in c.seats : GoodYes(id, q)})
-            n == Cardinality(Counted(c))
+            n == Cardinality(Counted(c)) + (IF c.silent THEN 1 ELSE 0)
         IN n > 0 /\ 3 * y >= 2 * n
 
 \* 3. Each counted vote is its person's signature with the greatest round logged for that proposal (since a strike
@@ -428,10 +495,25 @@ CasesDontReach ==
 \* principal.person_key, a removal or an applied unbind.
 FailSafe ==
     [][/\ s'.gov # s.gov => \E id \in Ps : Sc.props[id].type = "change" /\ Applied(id)
-       /\ s'.bind # s.bind => last'.kind \in {"bind", "remove"} \/ Unbound # {}
+       /\ s'.bind # s.bind => last'.kind \in {"bind", "strike", "remove"} \/ Unbound # {}
       ]_vars
 
-Steps == CasesDontReach /\ FailSafe
+\* 7. An unbind that passes takes the binding it was opened on, whichever keys that has by then: its subject can't dodge
+\* it with a new key or none.
+UnbindReaches ==
+    [][\A id \in Ps : (Sc.props[id].type = "unbind" /\ s.props[id].st = "open" /\ s'.props[id].st = "conflicted")
+                      => s'.first[Sc.props[id].subj] # s.first[Sc.props[id].subj]
+                         \/ s.first[Sc.props[id].subj] # s.props[id].first
+      ]_vars
+
+\* 8. After a strike its recovery key signed, no vote of the principal is left on an open proposal: a thief's go
+\* whichever keys signed them.
+StrikeClears ==
+    [][last'.kind = "strike" =>
+         \A id \in Ps : s'.props[id].st = "open" => s'.props[id].votes[last'.p].ch = ""
+      ]_vars
+
+Steps == CasesDontReach /\ FailSafe /\ UnbindReaches /\ StrikeClears
 
 -----------------------------------------------------------------------------
 (* Liveness. Every behavior is finite (entries before ActBy, at most MaxActs, ticks up to Horizon), so under weak
@@ -455,5 +537,7 @@ NoCaseOnVote == ~s.caseOnVote
 NoAgentVote == \A id \in Ps, q \in P : s.props[id].votes[q].key \notin AgentKeys
 NoUnbind == \A id \in Ps : ~(Sc.props[id].type = "unbind" /\ s.props[id].st = "applied")
 NoEmpty == \A id \in Ps : ~(s.props[id].st = "rejected" /\ s.props[id].seats = {})
+NoAdmit == s.admits = {}
+NoStrikeAll == last.kind # "strike"
 NoExtend == \A id \in Ps : s.props[id].max <= s.props[id].open + MaxW
 =============================================================================

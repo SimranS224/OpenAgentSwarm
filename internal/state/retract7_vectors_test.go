@@ -134,8 +134,8 @@ func (w *pw) split(pid string) {
 // same first ten hex digits, as it is written to conformance: a birthday search over about two million signed messages
 // found them. Changing anything those messages are signed over needs new ones, which -update looks for and names.
 const (
-	squatPin     = "000000000000000000000000000087a0"
-	challengePin = "00000000000000000000000000063e1d"
+	squatPin     = "00000000000000000000000000121ba8"
+	challengePin = "0000000000000000000000000003aa49"
 )
 
 // collide applies a's action x, then b's action y, whose ids share their first ten hex digits, which it returns: with

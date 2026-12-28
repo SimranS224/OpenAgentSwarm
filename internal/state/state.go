@@ -908,10 +908,12 @@ type Proposal struct {
 	// would need (sybil.md, "Seats").
 	Third []string `json:"third,omitempty"`
 	// Under rules 7 (constitutional7.go): the seats whose principal had a person key bound when it opened, sorted; each
-	// seat's counted vote's person signature; and whether its proposer's person signed it.
+	// seat's counted vote's person signature; whether its proposer's person signed it; and whether a person.unbind
+	// counts its subject's seat, which votes nothing.
 	PersonSeats    []string              `json:"person_seats,omitempty"`
 	Signed         map[string]SignedVote `json:"signed,omitempty"`
 	ProposerSigned bool                  `json:"proposer_signed,omitempty"`
+	SubjectSeat    bool                  `json:"subject_seat,omitempty"`
 	// Under rules 7, a case's (retract7.go, jurors7.go, panels7.go, hold7.go): who seats it, the electorate, a panel,
 	// the jurors or a panel and the jurors, its parties' principals, sorted, the entries its filing cites, whether it
 	// closed with no side at the quorum, the ties left out of its seats, sorted, whether it sits on the base's seats
@@ -1444,6 +1446,12 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	case person.KindBinding:
 		if s.RulesIn() >= 7 {
 			eff.Summary, err = s.bind(mem, act)
+		} else {
+			err = s.read(act, &struct{}{})
+		}
+	case person.KindAdmit:
+		if s.RulesIn() >= 7 {
+			eff.Summary, err = s.admit(mem, act)
 		} else {
 			err = s.read(act, &struct{}{})
 		}

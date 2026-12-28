@@ -188,15 +188,15 @@ one round and at 576,000, `hold` at 1 and at `jurors` and a bench larger than `j
 `panel` of 15, `retract.k` at 7, `retract.confirm_rounds` at 1,200 and 201,600, `refile.max` at 0 and 3 with
 `refile.rounds` at 2,016,000, `auditors.window_rounds` at 1,200 and 201,600, `protected` at 64 patterns of 200 bytes,
 and a federation floor at its most, met and missed by one; each preset end to end, `governance.set` resolving it and a
-removal, a challenge's retraction and an audit run under it, the base with knobs set otherwise among them; and a
-rules-6 swarm with open proposals and cases, a claim, a binding and an audit policy moved onto rules 7 and
-`open-public`, as [rules-7/](rules-7/README.md#moving-a-swarm-onto-rules-7) lays out. `TestKnobs7Vectors` and
-`TestPresets7Vectors` run them under both profiles, and `TestKnobs7InPlaceMatchesCopies` and
-`TestPresets7InPlaceMatchesCopies` replay every vector in place and on copies. The random logs of `state7/people/`
-propose each preset, mostly with one knob set otherwise on a preset it fits, and now and then decide an open
-`governance.set`, so that every preset is applied and each knob set otherwise in the first 400 seeds (`reached7`'s
-`governance: <preset> applied` and `governance: <knob> set otherwise`); `vectorSeeds7`, chosen again, reaches every
-situation those seeds reach, seed 400 never among them. CI's property step runs them, and the race job the
+removal, a challenge's retraction and an audit run under it, the base with knobs set otherwise among them; and a rules-6
+swarm with open proposals and cases, a claim, a binding and an audit policy moved onto rules 7 and `open-public`, as
+[rules-7/](rules-7/README.md#moving-a-swarm-onto-rules-7) lays out. `TestKnobs7Vectors` and `TestPresets7Vectors` run
+them under both profiles, and `TestKnobs7InPlaceMatchesCopies` and `TestPresets7InPlaceMatchesCopies` replay every
+vector in place and on copies. The random logs of `state7/people/` propose each preset, mostly with one knob set
+otherwise on a preset it fits, and now and then decide an open `governance.set`, so that every preset is applied and
+each knob but `auditors` set otherwise in the first 400 seeds (`reached7`'s `governance: <preset> applied` and
+`governance: <knob> set otherwise`; the governance and audit vectors set `auditors`); `vectorSeeds7`, chosen again,
+reaches every situation those seeds reach, seed 400 never among them. CI's property step runs them, and the race job the
 hand-written vectors under the default profile.
 
 A ring of three colluding members among nine who all vote, reviewing only each other's work and at once whenever the

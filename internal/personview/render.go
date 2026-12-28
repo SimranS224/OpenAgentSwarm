@@ -361,17 +361,22 @@ func change(v *View, typ, value string) []string {
 			"  " + quoted(d.Text), "It is now: " + now}
 	case "person.unbind":
 		var b state.Person
-		if !v.Leaf("people/"+value, &b) || b.Key == "" {
+		if !v.Leaf("people/"+value, &b) || b.Key == "" && b.Recovery == "" {
 			return []string{fmt.Sprintf("Unbind the person key of %s, which has none bound.", ident(value))}
 		}
 		admitted := "bound as the swarm's first person, admitted by no one"
 		if b.AdmittedBy != "" {
 			admitted = "admitted by the person of " + ident(b.AdmittedBy)
 		}
-		out := []string{fmt.Sprintf("Unbind the person key of %s: its keys are retired, the votes the key signed are "+
-			"struck, and its seat leaves every open constitutional proposal. It sits in no constitutional vote until "+
-			"people admit a new key for it.", ident(value)),
-			fmt.Sprintf("  Its person key: %s, bound at round %d, %s.", keyWords(b.Key), b.Round, admitted)}
+		out := []string{fmt.Sprintf("Unbind the person key of %s: whichever keys it has bound by then are retired, "+
+			"the votes any of its keys signed are struck, and its seat leaves every open constitutional proposal. It "+
+			"sits in no constitutional vote until people admit a new key for it. Its own seat counts in this vote, "+
+			"without a voice.", ident(value))}
+		if b.Key == "" {
+			out = append(out, fmt.Sprintf("  Its person key: none now, dropped at round %d; it was %s.", b.Round, admitted))
+		} else {
+			out = append(out, fmt.Sprintf("  Its person key: %s, bound at round %d, %s.", keyWords(b.Key), b.Round, admitted))
+		}
 		if b.Recovery != "" {
 			out = append(out, "  Its recovery key: "+keyWords(b.Recovery)+".")
 		}

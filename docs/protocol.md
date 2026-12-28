@@ -641,8 +641,9 @@ of established principals while there are fewer, and at least one.
 
 An action kind the rules don't know is accepted when the author and chain rules hold, and it changes nothing but
 the author's chain. A newer client's message therefore doesn't break an older replica. `member.status` and
-`member.report`, above, are kinds of this sort that clients write and read, and `principal.person_key` is one under
-every rules version so far ([Person keys](#person-keys)).
+`member.report`, above, are kinds of this sort that clients write and read, and rules 1 to 6 read
+`principal.person_key` and `person.admit` so ([Person keys](#person-keys)); rules 7 reads both
+([People (rules 7)](#people-rules-7)).
 
 Bridges read some such kinds themselves, the same way from the log on every rules version: `task.challenge`,
 `challenge.confirm` and `challenge.reject`, which rules 1 to 6 don't read ([Challenges and
@@ -2485,14 +2486,14 @@ and `parent.set` are refused as types the rules don't support.
 
 ## Person keys
 
-A person key is the key of the person behind a principal, kept away from every agent of it. Rules 7 reads
-bindings into the state and has people decide constitutional changes with their signatures
-([People (rules 7)](#people-rules-7)). Rules 1 to 6 keep a
-`principal.person_key` as an unknown kind, which changes only its author's chain, and ignore a `person_sig` field on a
-`proposal.create` or a `vote.cast`, a field no rule names, so the vote counts as its agent's. A swarm on today's rules
-can log bindings and person-signed votes, and its state and roots are what they would be without them
-(`conformance/state/edge-person.json`, `state4/vectors-person.json`, `state5/vectors-person.json`). What follows is
-`internal/person`, which the vectors in `conformance/person/` pin ([conformance.md](conformance.md)).
+A person key is the key of the person behind a principal, kept away from every agent of it. Rules 7 reads bindings into
+the state and has people decide constitutional changes with their signatures ([People (rules 7)](#people-rules-7)).
+Rules 1 to 6 keep a `principal.person_key` and a `person.admit` as unknown kinds, which change only their author's
+chain, and ignore a `person_sig` field on a `proposal.create` or a `vote.cast`, a field no rule names, so the vote
+counts as its agent's. A swarm on today's rules can log bindings and person-signed votes, and its state and roots are
+what they would be without them (`conformance/state/edge-person.json`, `state4/vectors-person.json`,
+`state5/vectors-person.json`). What follows is `internal/person`, which the vectors in `conformance/person/` pin
+([conformance.md](conformance.md)).
 
 **Keys.** Two types, both Ed25519, so no replica needs a second curve: `ssh-ed25519`, a software key in a file
 encrypted with a passphrase, and `sk-ssh-ed25519@openssh.com`, a key on a FIDO security key (`ssh-keygen -t ed25519-sk
@@ -2566,21 +2567,26 @@ A vote or a proposal carries `person_sig` = `{"round", "sig"}`.
 
 **Carrying a binding.** A person binds and admits on their own device (`oas person bind`, `oas person admit`), which
 prints the binding as one line, `oas-person-bind:` and the base64url (unpadded) of the JCS form of `{"swarm",
-"principal", "previous", "action", "admitter"}`: `action` the `principal.person_key` as it will be sent, `previous`
-the binding it replaces and `admitter` the admitting principal's key, which the signatures cover but the entry doesn't
+"principal", "previous", "action", "admitter"}`: `action` the `principal.person_key` as it will be sent, `previous` the
+binding it replaces and `admitter` the admitting principal's key, which the signatures cover but the entry doesn't
 carry. The body is that base64url and nothing else, decoded strictly; its JSON is read as an action's, with `swarm` and
-`principal` printable ASCII (`conformance/person/lines.json`). An agent of that principal sends it (`oas person attach`, the bridge's `POST /person-key`). The bridge refuses
-the line unless it names this swarm and this member's principal, the member is current and not custodial, a root (an
-empty `previous` and no `admitted_by`) is the founder's principal's, every signature the change needs is on it and
-checks out against `previous` and `admitter` as the line gives them, `previous` is the binding the log holds for the
-principal as the bridge reads it (below), it binds no key the principal's bindings there replaced, and an admission's
-`admitter` is the key it reads bound for `admitted_by`. It checks those three again as it signs the entry, its sends
-one at a time, so a line sent twice is logged once, except when it can't catch up with the log first: with the host
-unreachable, or the log frozen while the swarm changes host, it signs from its replica as it stands and the entry waits
-at the relay, so the same line sent again, checked against a replica that doesn't hold the first yet, waits there too,
-and both reach the log. These checks are a sanity check that spares a wasted entry, not the gate: rules 7 decides what
-a binding counts for, on every host, and the second of two such entries counts for nothing, since its `previous` is
-no longer the principal's binding.
+`principal` printable ASCII (`conformance/person/lines.json`). An agent of that principal sends it (`oas person attach`,
+the bridge's `POST /person-key`). An admission is attached twice, first by an agent of the admitting principal: its
+bridge checks the line as below, with `admitter` the key bound for its own principal, and sends the `person.admit` that
+rules 7 asks for beside the person's signature, naming the line's principal and key. A bridge sends one only for a line
+it is handed, never for a binding it reads in the log, and again only when rules 7 starts, to log one it had logged. The
+new person's bridge refuses the line, once rules 7 is in effect, until that `person.admit` is logged. The bridge that
+sends the binding refuses the line unless it names this swarm and this member's principal, the member is current and not
+custodial, a root (an empty `previous` and no `admitted_by`) is the founder's principal's, every signature the change
+needs is on it and checks out against `previous` and `admitter` as the line gives them, `previous` is the binding the
+log holds for the principal as the bridge reads it (below), it binds no key the principal's bindings there replaced, and
+an admission's `admitter` is the key it reads bound for `admitted_by`. It checks those three again as it signs the
+entry, its sends one at a time, so a line sent twice is logged once, except when it can't catch up with the log first:
+with the host unreachable, or the log frozen while the swarm changes host, it signs from its replica as it stands and
+the entry waits at the relay, so the same line sent again, checked against a replica that doesn't hold the first yet,
+waits there too, and both reach the log. These checks are a sanity check that spares a wasted entry, not the gate: rules
+7 decides what a binding counts for, on every host, and the second of two such entries counts for nothing, since its
+`previous` is no longer the principal's binding.
 
 A bridge reads the log's bindings as far as the log alone checks them (`GET /person-keys`): in log order, an entry
 counts when its action reads, its author is a member of the principal it binds for, a first binding is the founder's
@@ -2640,11 +2646,12 @@ the rest of rules 7: [Challenges and `task.retract`](#challenges-and-taskretract
 [the federation floor](#what-bridges-do-with-the-federation-floor). [rules-7/](rules-7/README.md) says how they fit
 together, which preset suits which swarm, and how a swarm moves onto rules 7.
 
-**State.** `people/<principal>` = `{"key", "recovery", "round", "admitted_by"}`: the binding's keys as texts, each
-omitted when empty, the round it last changed, and the principal that admitted its first key (omitted for the root).
-`person_keys/<fingerprint>` = `{"principal", "round", "retired"}`: every key the swarm has bound, to whom and when, and
-`retired`, the round it stopped being bound, omitted while it is. Both maps are omitted while empty, so a rules-6 log
-replays to the same roots on a rules-7 build until rules 7 activates.
+**State.** `people/<principal>` = `{"key", "recovery", "round", "admitted_by", "first", "admits"}`: the binding's keys
+as texts, each omitted when empty, the round it last changed, the principal that admitted its first key (omitted for the
+root), the round of its first binding, and the principals its agents admit that haven't bound yet, each with the key
+admitted (omitted while there are none). `person_keys/<fingerprint>` = `{"principal", "round", "retired"}`: every key
+the swarm has bound, to whom and when, and `retired`, the round it stopped being bound, omitted while it is. Both maps
+are omitted while empty, so a rules-6 log replays to the same roots on a rules-7 build until rules 7 activates.
 
 **`principal.person_key`** applies when the binding table's checks pass ([Person keys](#person-keys)) and:
 
@@ -2653,22 +2660,39 @@ replays to the same roots on a rules-7 build until rules 7 activates.
   would sit in a constitutional proposal opened now: a person key bound, a current agent that votes, and a voting agent
   that is neither custodial nor unvouched; or, naming no one, it is the founder's principal's root, while the swarm has
   bound no key;
-- `strike` is set only on a binding that replaces its key;
+- an admission also has its admitter's `person.admit` (below) of this principal with this key, standing now, and its
+  admitter isn't held;
+- `strike` is set only on a binding that replaces or drops its key, or that binds one where only the recovery key was
+  left;
 - each key it binds anew was never bound in the swarm (by fingerprint) and isn't a member's key now.
 
 It sets the binding, keeping who admitted the first key; a key it drops is retired; and a binding left empty goes, so
 the principal's next binding is a first binding again, admitted anew. A member never joins or rotates to a key whose
 32 bytes are a person key or recovery key bound now. A principal's removal ends its binding and retires its keys.
 `strike` drops each counted vote the replaced key signed (by `signed`, below) from every open proposal, keeping the
-seat, so the person signs again with the key bound now.
+seat, so the person signs again with the key bound now. When the recovery key signs the binding, it drops the votes of
+every key of the principal retired by then, not only the last: a thief who replaced or removed the key it stole keeps
+none of its votes.
 
-**`person.unbind`** (a change type, `value` a principal with a person key bound) takes a binding away. It is
-constitutional, as `governance.set` (below) is: opened by a lead whose principal has a person key bound, with its
+**`person.admit`** = `{"principal", "key"}`: an agent of the admitting principal admits another principal's person, with
+the key of its first binding. It is the second factor of an admission: the person's signature on the binding is the
+first, and neither a stolen person key nor an agent alone admits anyone. It applies when its author isn't custodial, its
+author's principal could admit now (as for `admitted_by` above, and not held), `principal` is another principal with a
+current agent and no binding, and `key` was never bound in the swarm and isn't a member's key now; one that repeats a
+standing admission is refused, and one with another key replaces it. The admission stands until its principal binds or
+is removed, or its admitter's binding goes (a `person.unbind`, a removal, a binding left empty) or changes with
+`strike`. While its admitter is held or would hold no seat it admits no one, and it counts again after. A change of the
+admitter's key without `strike` keeps it, but the binding must then carry the new key's signature.
+
+**`person.unbind`** (a change type, `value` a principal with a person key or a recovery key bound) takes a binding away.
+It is constitutional, as `governance.set` (below) is: opened by a lead whose principal has a person key bound, with its
 person's signature, it takes no re-confirm (a conflicted one is proposed again) and is decided by the people rule
-(below). Its precondition
-leaf is `person/<principal>`, the key bound. Applied, the binding goes and its keys are retired, the votes its key
-signed are struck from every open proposal, and the subject's agents leave the other open constitutional proposals;
-since that changes their seats, the open proposals are decided again in the same entry, until no unbind applies.
+(below). Its precondition leaf is `person/<principal>`, the binding rather than its keys: `{"admitted_by", "first"}`,
+which a later `principal.person_key` keeps, so the subject can't make it conflict by changing or dropping its key. It
+conflicts once that binding has gone, also when the principal was admitted anew. Applied, the binding goes and its keys
+are retired, the votes any key of the principal signed are struck from every open proposal, and the subject's agents
+leave the other open constitutional proposals; since that changes their seats, the open proposals are decided again in
+the same entry, until no unbind applies.
 
 **`person_sig`.** A `proposal.create` or a `vote.cast` may carry `person_sig` = `{"round", "sig"}`, read by its fields'
 exact names: null, a value of the wrong type, a key that names neither field, or a key that names `person_sig` only up
@@ -2680,22 +2704,30 @@ proposal id, the proposal's `thread` as `entry`, its `type` and `value`, and the
 whatever the proposal, so every person signature a rules-7 log holds checks out (`state.CheckPersonSig`, which a bridge
 carrying a line runs too).
 
-**Constitutional proposals.** One opens only with its proposer's `person_sig`, and by a principal no hold sets aside:
-a held principal's agents send no `proposal.create` ([The hold (rules 7)](#the-hold-rules-7)). Its seats are fixed when it opens: the voting agents of
-the principals with a person key bound, less its subject's, custodial and unvouched principals left out as for
-`policy.set`. Its constants are rules 7's text's, never the policy's: `min_round` the opening round plus 28,800 and
-`max_round` plus 201,600; a tenure of 28,800 counted by `min_round`, which leaves out no principal that votes when it
-opens; `dormant` the seats whose agent logged nothing for 403,200 rounds (14 days); and a late quorum's extension of
-7,200. Its rule is `people`. A vote on it counts only from a seat, with `person_sig` by its principal's key.
+**Constitutional proposals.** One opens only with its proposer's `person_sig`, and by a principal no hold sets aside: a
+held principal's agents send no `proposal.create` ([The hold (rules 7)](#the-hold-rules-7)). Its seats are fixed when it
+opens: the voting agents of the principals with a person key bound, custodial and unvouched principals left out as for
+`policy.set`. A `person.unbind`'s subject has no vote, and its seat still counts, as one that never votes:
+`subject_seat` is true when the subject would have had a seat and isn't dormant, and is omitted otherwise. Without it, a
+group short of two-thirds of the people could unbind the others one at a time (three of five would, and either of two
+people alone the other); with it, neither of two people can unbind the other. No other subject loses its vote: the
+person of a member proposed as a juror, of the juror it replaces, or of the juror to unseat, votes on it. Its constants
+are rules 7's text's, never the policy's: `min_round` the opening round plus 28,800 and `max_round` plus 201,600; a
+tenure of 28,800 counted by `min_round`, which leaves out no principal that votes when it opens; `dormant` the seats
+whose agent logged nothing for 403,200 rounds (14 days); and a late quorum's extension of 7,200. Its rule is `people`. A
+vote on it counts only from a seat, with `person_sig` by its principal's key.
 
-**The people rule.** Over a proposal's seats S, with Y the yes votes, U the seats without a vote (dormant ones too),
-N_max the seats less the dormant ones that didn't vote yes, and N_low the seats less the dormant ones that voted no or
-abstained:
+**The people rule.** Over a proposal's seats S, its `subject_seat` counted among them, with Y the yes votes, U the seats
+that may still vote (those without a vote, dormant ones too, but never `subject_seat`), N_max the seats less the dormant
+ones that didn't vote yes, and N_low the seats less the dormant ones that voted no or abstained:
 
 - before `min_round` it waits;
 - from `min_round` it passes once S > 0 and 3·Y ≥ 2·S, and fails once 3·(Y + U) < 2·N_low;
 - at `max_round` it passes when N_max > 0 and 3·Y ≥ 2·N_max, and fails otherwise, so a dormant seat's no counts as its
-  silence and N = 0 never passes;
+  silence and N = 0 never passes. Dormancy is what the log shows: a host that logs nothing of a person's agents for 14
+  days makes their seat dormant in the proposals opened after, and their silence then no longer counts against a change.
+  Counting a dormant seat's no wouldn't help, since a host could then withhold that no; their agents raise `CENSORED`
+  meanwhile, and members can leave such a host;
 - when a vote first brings 3·Y to 2·N_max with N_max > 0, `quorum_round` records the round and `max_round` becomes at
   least that round plus 7,200.
 

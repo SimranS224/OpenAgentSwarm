@@ -2,6 +2,7 @@ package state
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/person"
@@ -55,9 +56,23 @@ func (w *pw) root(k persontest.Signer, rec ...persontest.Signer) {
 	mustOK(w.t, w.bind(w.founder, act, "", true, signers...))
 }
 
-// admit binds a's principal's first key k, and recovery key rec when given, admitted by by's principal, whose bound
-// key bk signs.
+// admit binds a's principal's first key k, and recovery key rec when given, admitted by by's principal: by sends its
+// person.admit of the key, and bk, by's principal's bound key, signs the binding.
 func (w *pw) admit(a *actor, k persontest.Signer, by *actor, bk persontest.Signer, rec ...persontest.Signer) error {
+	if err := w.admission(by, a, k); err != nil {
+		return err
+	}
+	return w.bindAdmitted(a, k, by, bk, rec...)
+}
+
+// admission is by's person.admit of a's principal with the key k.
+func (w *pw) admission(by, a *actor, k persontest.Signer) error {
+	return w.apply(by, map[string]any{"oas": person.KindAdmit, "principal": w.principal(a), "key": k.Key.String()}, "")
+}
+
+// bindAdmitted is a's binding of admit, without by's person.admit.
+func (w *pw) bindAdmitted(a *actor, k persontest.Signer, by *actor, bk persontest.Signer,
+	rec ...persontest.Signer) error {
 	act, signers := person.Action{Key: k.Key.String(), AdmittedBy: w.principal(by)}, []persontest.Signer{k}
 	if len(rec) > 0 {
 		act.Recovery, signers = rec[0].Key.String(), append(signers, rec[0])
@@ -152,6 +167,121 @@ func peopleVectors() []vector {
 			mustOK(c.t, w.admit(m1, k("m01"), m0, k("m00")))
 			w.wantBinding(m1, k("m01"), none, w.principal(m0))
 		}},
+		{"people/an admission needs the admitter's agent too, naming the principal and the key", func(c *vctx) {
+			w := c.peopleWorld("all", 4)
+			f, m0, m1, m2 := w.founder, w.by["m00"], w.by["m01"], w.by["m02"]
+			w.root(k("root"))
+			missing := "no current admission"
+			// the person's signature alone, an admission of another principal or of another key, and another's agent's
+			mustFailWith(c.t, w.bindAdmitted(m0, k("m00"), f, k("root")), missing)
+			mustOK(c.t, w.admission(f, m1, k("m00")))
+			mustOK(c.t, w.admission(f, m0, k("m00 other")))
+			mustFailWith(c.t, w.bindAdmitted(m0, k("m00"), f, k("root")), missing)
+			// one of the same principal with the key replaces it, and any agent of the admitter's sends it
+			twin := w.joinUnder("founder-b", f)
+			mustOK(c.t, w.admission(twin, m0, k("m00")))
+			mustFailWith(c.t, w.bindAdmitted(m0, k("m00 other"), f, k("root")), missing)
+			mustFailWith(c.t, w.admission(f, m0, k("m00")), "already")
+			mustOK(c.t, w.bindAdmitted(m0, k("m00"), f, k("root"), k("m00 rec")))
+			if b := w.st.People[w.principal(f)]; len(b.Admits) != 1 || b.Admits[w.principal(m1)] == "" {
+				c.t.Fatalf("the founder's admissions after m00's binding: %v", b.Admits)
+			}
+			// an admission is its admitter's: m00's doesn't stand for the founder's signature
+			mustOK(c.t, w.admission(m0, m2, k("m02")))
+			mustFailWith(c.t, w.bindAdmitted(m2, k("m02"), f, k("root")), missing)
+			mustOK(c.t, w.bindAdmitted(m2, k("m02"), m0, k("m00")))
+			if b := w.st.People[w.principal(m0)]; b.Admits != nil {
+				c.t.Fatalf("m00's admissions after m02's binding: %v", b.Admits)
+			}
+			// and the admission alone binds no one: the person's signature is still asked for
+			mustOK(c.t, w.admission(f, m1, k("m01")))
+			mustFailWith(c.t, w.bind(m1, person.Action{Key: str(k("m01")), AdmittedBy: w.principal(f)}, str(k("root")),
+				false, k("m01")), "needs a signature by")
+		}},
+		{"people/person.admit: who sends it, of whom, and with what key", func(c *vctx) {
+			w := c.peopleWorld("all", 3)
+			f, m0, m1, m2 := w.founder, w.by["m00"], w.by["m01"], w.by["m02"]
+			mustFailWith(c.t, w.admission(f, m0, k("m00")), "has no person key bound")
+			w.root(k("root"))
+			guard := w.joinCustodialUnder("guard", f)
+			mustFailWith(c.t, w.admission(guard, m0, k("m00")), "custodial")
+			mustFailWith(c.t, w.admission(m1, m0, k("m00")), "has no person key bound")
+			mustFailWith(c.t, w.admission(f, f, k("root 2")), "doesn't admit itself")
+			raw := func(principal, key any) error {
+				return w.apply(f, map[string]any{"oas": person.KindAdmit, "principal": principal, "key": key}, "")
+			}
+			mustFailWith(c.t, raw("m00", str(k("m00"))), "isn't a current member's principal")
+			mustFailWith(c.t, raw("", str(k("m00"))), "isn't a current member's principal")
+			mustFailWith(c.t, raw(w.principal(m0), ""), "")
+			mustFailWith(c.t, raw(w.principal(m0), str(k("m00"))+" me@laptop"), "")
+			mustFailWith(c.t, raw(w.principal(m0), 7), "")
+			mustFailWith(c.t, w.admission(f, m0, k("root")), "bound in this swarm before")
+			mustFailWith(c.t, w.admission(f, m0, persontest.Ed25519(m2.key.Seed())), "a member's key")
+			mustOK(c.t, w.admit(m0, k("m00"), f, k("root")))
+			mustFailWith(c.t, w.admission(f, m0, k("m00 2")), "has a binding")
+			w.leaveNow(m2)
+			mustFailWith(c.t, w.admission(f, m2, k("m02")), "isn't a current member's principal")
+			// an admission of a principal that is removed ends with it
+			mustOK(c.t, w.admission(f, m1, k("m01")))
+			w.pass(f, "member.remove", "m01")
+			if b := w.st.People[w.principal(f)]; b.Admits != nil {
+				c.t.Fatalf("the founder's admissions after the removal: %v", b.Admits)
+			}
+		}},
+		{"people/an admission ends when its admitter is unbound, held, or strikes its key", func(c *vctx) {
+			missing := "no current admission"
+			// a strike ends it, whoever signs the next line; a change of key without one keeps it, and the person signs
+			// the binding again with its new key
+			for _, strike := range []bool{false, true} {
+				w := c.peopleWorld("all", 2)
+				m0, m1 := w.by["m00"], w.by["m01"]
+				w.root(k("root"))
+				mustOK(c.t, w.admit(m0, k("m00"), w.founder, k("root"), k("m00 rec")))
+				mustOK(c.t, w.admission(m0, m1, k("m01")))
+				mustOK(c.t, w.bind(m0, person.Action{Key: str(k("m00 2")), Recovery: str(k("m00 rec")), Strike: strike},
+					"", true, k("m00 2"), k("m00 rec")))
+				old := personBinding(w.st.SwarmID, w.principal(m1), person.Binding{}, person.Action{Key: str(k("m01")),
+					AdmittedBy: w.principal(m0)}, str(k("m00")), true, k("m01"), k("m00"))
+				mustFailWith(c.t, w.apply(m1, old, ""), "doesn't ask for")
+				if strike {
+					mustFailWith(c.t, w.bindAdmitted(m1, k("m01"), m0, k("m00 2")), missing)
+					mustOK(c.t, w.admission(m0, m1, k("m01")))
+				}
+				mustOK(c.t, w.bindAdmitted(m1, k("m01"), m0, k("m00 2")))
+			}
+			// an unbind ends it, and the admitter admitted anew starts with none
+			w := c.peopleWorld("all", 3)
+			f, m0, m1, m2 := w.founder, w.by["m00"], w.by["m01"], w.by["m02"]
+			w.root(k("root"))
+			mustOK(c.t, w.admit(m0, k("m00"), f, k("root")))
+			mustOK(c.t, w.admit(m1, k("m01"), f, k("root")))
+			mustOK(c.t, w.admission(m0, m2, k("m02")))
+			pid := w.openSigned(f, "person.unbind", w.principal(m0))
+			w.castSigned(pid, "yes", f, m1)
+			w.tickTo(w.p(pid).MinRound)
+			w.want(pid, "applied")
+			mustFailWith(c.t, w.bindAdmitted(m2, k("m02"), m0, k("m00")), "has no person key bound")
+			mustOK(c.t, w.admit(m0, k("m00 2"), f, k("root")))
+			mustFailWith(c.t, w.bindAdmitted(m2, k("m02"), m0, k("m00 2")), missing)
+		}},
+		{"people/a held principal admits no one, and what it admitted waits for the case to close", func(c *vctx) {
+			w := c.peopleWorld("all", 7)
+			f, m0, m6 := w.founder, w.by["m00"], w.by["m06"]
+			w.bindAll(k, w.m[:6]...)
+			w.jurors("m01", "m02", "m03", "m04", "m05")
+			w.govern(gov("open-public", nil))
+			w.posted()
+			mustOK(c.t, w.admission(m0, m6, k("m06")))
+			cid := w.removal(f, "m00")
+			w.cast(cid, "yes", w.actors("m01", "m02")...)
+			w.heldBy("m00", cid, w.st.Round)
+			mustFailWith(c.t, w.bindAdmitted(m6, k("m06"), m0, k("m00")), "is held by case")
+			mustFailWith(c.t, w.admission(m0, m6, k("m06 2")), "is held by case")
+			w.cast(cid, "no", w.actors("m03", "m04", "m05")...)
+			w.tickTo(w.p(cid).MinRound)
+			w.want(cid, "rejected")
+			mustOK(c.t, w.bindAdmitted(m6, k("m06"), m0, k("m00")))
+		}},
 		{"people/an admitter is a principal that would sit in a constitutional proposal", func(c *vctx) {
 			w := c.peopleWorld("", 2) // votes are earned: m00 and m01 don't vote
 			m0, m1 := w.by["m00"], w.by["m01"]
@@ -195,6 +325,7 @@ func peopleVectors() []vector {
 			pf, pm := w.principal(w.founder), w.principal(m0)
 			first := personBinding(w.st.SwarmID, pm, person.Binding{}, person.Action{Key: str(k("m00")),
 				AdmittedBy: pf}, str(k("root")), true, k("m00"), k("root"))
+			mustOK(c.t, w.admission(w.founder, m0, k("m00")))
 			mustOK(c.t, w.apply(m0, first, ""))
 			mustFailWith(c.t, w.apply(m0, first, ""), "admitted_by names an admission where none is due")
 			mustOK(c.t, w.bind(m0, person.Action{Key: str(k("m00 2"))}, "", true, k("m00 2"), k("m00")))
@@ -329,8 +460,48 @@ func peopleVectors() []vector {
 			// removing the key with a strike, by the key itself
 			mustOK(c.t, w.bind(f, person.Action{Recovery: str(k("root rec")), Strike: true}, "", true, k("root 2")))
 			w.wantBinding(f, none, k("root rec"), "")
-			mustFailWith(c.t, w.bind(f, person.Action{Key: str(k("root 3")), Recovery: str(k("root rec")),
-				Strike: true}, "", true, k("root 3"), k("root rec")), "replaces no key")
+			// a new recovery key alone replaces no key; a key bound again by the recovery key strikes what the removed one
+			// signed
+			mustFailWith(c.t, w.bind(f, person.Action{Recovery: str(k("root rec 2")), Strike: true}, "", true,
+				k("root rec 2"), k("root rec")), "replaces no key")
+			mustOK(c.t, w.bind(f, person.Action{Key: str(k("root 3")), Recovery: str(k("root rec")),
+				Strike: true}, "", true, k("root 3"), k("root rec")))
+		}},
+		{"people/a recovery key's strike drops what every retired key of the principal signed", func(c *vctx) {
+			w := c.peopleWorld("all", 2)
+			f, m0, m1 := w.founder, w.by["m00"], w.by["m01"]
+			rec := k("m00 rec")
+			w.root(k("root"))
+			mustOK(c.t, w.admit(m0, k("m00"), f, k("root"), rec))
+			mustOK(c.t, w.admit(m1, k("m01"), f, k("root")))
+			first := w.openSigned(f, "governance.set", gov("open-public", nil))
+			second := w.openSigned(f, "governance.set", gov("research", nil))
+			w.castSigned(first, "yes", m0, m1)
+			mustOK(c.t, w.bind(m0, person.Action{Key: str(k("m00 2")), Recovery: str(rec)}, "", true, k("m00 2"), rec))
+			w.castSigned(second, "yes", m0, m1)
+			votes := func(want1, want2 string) {
+				c.t.Helper()
+				if v1, v2 := w.p(first).Votes["m00"], w.p(second).Votes["m00"]; v1 != want1 || v2 != want2 {
+					c.t.Fatalf("m00's votes %q and %q, want %q and %q", v1, v2, want1, want2)
+				}
+			}
+			// the key removes itself with a strike: only its own vote goes, the first key's stands
+			mustOK(c.t, w.bind(m0, person.Action{Recovery: str(rec), Strike: true}, "", true, k("m00 2")))
+			votes("yes", "")
+			// the recovery key binds the next key with a strike: the first key's goes too, and no one else's
+			mustOK(c.t, w.bind(m0, person.Action{Key: str(k("m00 3")), Recovery: str(rec), Strike: true}, "", true,
+				k("m00 3"), rec))
+			votes("", "")
+			if w.p(first).Votes["m01"] != "yes" || !slices.Contains(w.p(first).Electorate, "m00") {
+				c.t.Fatalf("the change after m00's strike: %+v", w.p(first))
+			}
+			// what the key bound now signs stands through a strike-free change, and a later strike takes it
+			w.castSigned(first, "no", m0)
+			mustOK(c.t, w.bind(m0, person.Action{Key: str(k("m00 4")), Recovery: str(rec)}, "", true, k("m00 4"), rec))
+			votes("no", "")
+			mustOK(c.t, w.bind(m0, person.Action{Key: str(k("m00 5")), Recovery: str(rec), Strike: true}, "", true,
+				k("m00 5"), rec))
+			votes("", "")
 		}},
 		{"people/an emptied binding takes a new admission, and admitted_by follows the new one", func(c *vctx) {
 			w := c.peopleWorld("all", 3)
@@ -408,10 +579,19 @@ func peopleVectors() []vector {
 			mustFailWith(c.t, w.proposeErr(m2, "person.unbind", w.principal(m0)), "whose principal has a person key")
 			mustFailWith(c.t, w.proposeErr(w.founder, "person.unbind", w.principal(m2)), "has no person key bound")
 			mustFailWith(c.t, w.proposeErr(w.founder, "person.unbind", "m00"), "has no person key bound")
-			// a binding with no key, only a recovery key, isn't unbound: its recovery key binds a key when it can
+			// a binding with no key, only a recovery key, is unbound too: its recovery key could bind a key later
 			mustOK(c.t, w.admit(m1, k("m01"), w.founder, k("root"), k("m01 rec")))
 			mustOK(c.t, w.bind(m1, person.Action{Recovery: str(k("m01 rec"))}, "", true, k("m01")))
-			mustFailWith(c.t, w.proposeErr(w.founder, "person.unbind", w.principal(m1)), "has no person key bound")
+			rec := w.openSigned(w.founder, "person.unbind", w.principal(m1))
+			if p := w.p(rec); p.SubjectSeat || fmt.Sprint(p.Electorate) != "[founder m00]" {
+				c.t.Fatalf("the unbind of a recovery key alone: %+v", p)
+			}
+			w.castSigned(rec, "yes", w.founder, m0)
+			w.tickTo(w.p(rec).MinRound)
+			w.want(rec, "applied")
+			w.wantRetired(m1, k("m01 rec"), true)
+			mustFailWith(c.t, w.bind(m1, person.Action{Key: str(k("m01 2")), Recovery: str(k("m01 rec"))}, "", true,
+				k("m01 2"), k("m01 rec")), "names admitted_by")
 			// the window is the constitution's: no policy sets it
 			mustFailWith(c.t, w.proposeErr(w.founder, "policy.set",
 				`{"windows":{"person.unbind":{"min":1,"max":2}}}`), `no window "person.unbind"`)
@@ -420,30 +600,55 @@ func peopleVectors() []vector {
 			w.tickTo(w.p(pid).MaxRound)
 			w.want(pid, "rejected")
 		}},
-		{"people/person.unbind takes no re-confirm, and conflicts once its subject's key changed", func(c *vctx) {
-			w := c.peopleWorld("all", 3)
-			m0, m1 := w.by["m00"], w.by["m01"]
-			w.root(k("root"))
-			mustOK(c.t, w.admit(m0, k("m00"), w.founder, k("root")))
-			mustOK(c.t, w.admit(m1, k("m01"), w.founder, k("root"), k("m01 rec")))
-			pid := w.openSigned(w.founder, "person.unbind", w.principal(m1))
-			w.castSigned(pid, "yes", w.founder, m0)
-			// a new recovery key leaves the key the people vote on as it was
-			mustOK(c.t, w.bind(m1, person.Action{Key: str(k("m01")), Recovery: str(k("m01 rec 2"))}, "", true,
-				k("m01 rec 2"), k("m01 rec")))
-			w.tickTo(w.p(pid).MinRound)
-			w.want(pid, "applied")
-			mustOK(c.t, w.admit(m1, k("m01 2"), m0, k("m00"), k("m01 rec 3")))
-			pid = w.openSigned(w.founder, "person.unbind", w.principal(m1))
-			w.castSigned(pid, "yes", w.founder, m0)
-			mustOK(c.t, w.bind(m1, person.Action{Key: str(k("m01 3")), Recovery: str(k("m01 rec 3"))}, "", true,
-				k("m01 3"), k("m01 rec 3")))
-			w.tickTo(w.p(pid).MinRound)
-			w.want(pid, "conflicted")
-			w.wantBinding(m1, k("m01 3"), k("m01 rec 3"), w.principal(m0))
-			mustFailWith(c.t, w.proposeErr(w.founder, "person.unbind", w.principal(m1),
-				map[string]any{"reconfirms": pid}), "no re-confirm")
-		}},
+		{"people/person.unbind takes a binding whatever its keys become, and conflicts once the binding is another",
+			func(c *vctx) {
+				w := c.peopleWorld("all", 3)
+				m0, m1 := w.by["m00"], w.by["m01"]
+				w.root(k("root"))
+				mustOK(c.t, w.admit(m0, k("m00"), w.founder, k("root")))
+				rec := k("m01 rec")
+				mustOK(c.t, w.admit(m1, k("m01"), w.founder, k("root"), rec))
+				pid := w.openSigned(w.founder, "person.unbind", w.principal(m1))
+				w.castSigned(pid, "yes", w.founder, m0)
+				// goals opened just before the unbind can apply, so they are open still when it does
+				w.tickTo(w.p(pid).MinRound - 20)
+				goal := w.open(w.founder, "goal.set", "A goal m01 signs for with its first key")
+				other := w.open(w.founder, "goal.set", "A goal m01 signs for with its second")
+				w.castSigned(goal, "yes", m1)
+				// its key, its recovery key, and in the last round its key again, then the key removed
+				mustOK(c.t, w.bind(m1, person.Action{Key: str(k("m01 a")), Recovery: str(rec)}, "", true, k("m01 a"), rec))
+				w.castSigned(other, "yes", m1)
+				mustOK(c.t, w.bind(m1, person.Action{Key: str(k("m01 a")), Recovery: str(k("m01 rec 2"))}, "", true,
+					k("m01 rec 2"), rec))
+				w.tickTo(w.p(pid).MinRound - 1)
+				mustOK(c.t, w.bind(m1, person.Action{Key: str(k("m01 b")), Recovery: str(k("m01 rec 2"))}, "", true,
+					k("m01 b"), k("m01 rec 2")))
+				mustOK(c.t, w.bind(m1, person.Action{Recovery: str(k("m01 rec 2"))}, "", true, k("m01 b")))
+				w.tickBy(1)
+				w.want(pid, "applied")
+				if w.st.People[w.principal(m1)] != nil {
+					c.t.Fatal("an unbound principal keeps its binding")
+				}
+				for _, key := range []string{"m01", "m01 a", "m01 b", "m01 rec", "m01 rec 2"} {
+					w.wantRetired(m1, k(key), true)
+				}
+				// the votes each of its keys signed go
+				if w.p(goal).Votes["m01"] != "" || w.p(other).Votes["m01"] != "" {
+					c.t.Fatalf("m01's votes %v, %v", w.p(goal).Votes, w.p(other).Votes)
+				}
+				// a binding emptied and admitted anew is another, which people voted on by admitting it
+				mustOK(c.t, w.admit(m1, k("m01 2"), m0, k("m00")))
+				pid = w.openSigned(w.founder, "person.unbind", w.principal(m1))
+				w.castSigned(pid, "yes", w.founder, m0)
+				w.tickBy(1)
+				mustOK(c.t, w.bind(m1, person.Action{}, "", true, k("m01 2")))
+				mustOK(c.t, w.admit(m1, k("m01 3"), m0, k("m00")))
+				w.tickTo(w.p(pid).MinRound)
+				w.want(pid, "conflicted")
+				w.wantBinding(m1, k("m01 3"), none, w.principal(m0))
+				mustFailWith(c.t, w.proposeErr(w.founder, "person.unbind", w.principal(m1),
+					map[string]any{"reconfirms": pid}), "no re-confirm")
+			}},
 		{"people/an unbind applied takes its subject's seat out of the open constitutional proposals", func(c *vctx) {
 			w := c.peopleWorld("all", 4)
 			m0, m1, m2 := w.by["m00"], w.by["m01"], w.by["m02"]
@@ -478,15 +683,20 @@ func peopleVectors() []vector {
 				AdmittedBy: pf}, str(k("root")), true, k("m00"), k("root"))
 			mustOK(c.t, w.apply(m0, admit, ""))
 			mustOK(c.t, w.apply(w.founder, root, ""))
+			mustOK(c.t, w.admission(w.founder, m0, k("m00"))) // an unknown kind, kept unread
 			w.pass(w.founder, "rules.set", "7")
 			mustOK(c.t, w.support(w.founder, 7))
 			mustOK(c.t, w.support(m0, 7))
 			if w.st.RulesIn() != 7 || len(w.st.People) != 0 {
 				c.t.Fatalf("rules %d, people %v", w.st.RulesIn(), w.st.People)
 			}
-			// logged again in an order whose admitter isn't bound yet: refused, then taken after the root
+			// logged again in an order whose admitter isn't bound yet: refused, then taken after the root and the
+			// admitter's person.admit, logged again too
 			mustFailWith(c.t, w.apply(m0, admit, ""), "has no person key bound")
+			mustFailWith(c.t, w.admission(w.founder, m0, k("m00")), "has no person key bound")
 			mustOK(c.t, w.apply(w.founder, root, ""))
+			mustFailWith(c.t, w.apply(m0, admit, ""), "no current admission")
+			mustOK(c.t, w.admission(w.founder, m0, k("m00")))
 			mustOK(c.t, w.apply(m0, admit, ""))
 			w.wantBinding(m0, k("m00"), none, pf)
 		}},

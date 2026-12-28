@@ -103,19 +103,23 @@ A `rules.set` names exactly the next version, so a swarm on rules 5 first takes 
 
 1. **People bind their keys, before or after the upgrade.** The founder runs `oas person init` on a device without
    agents and `oas person bind --root`; each other person binds with an admission by a person bound already (`oas
-   person admit`, by the fingerprint the new person tells them). Rules 6 logs these without reading them. The bridge
+   person admit`, by the fingerprint the new person tells them), whose line the admitting person attaches from an agent
+   of their own (`person.admit`) before the new person attaches it from one of theirs. Rules 6 logs these without
+   reading them. Rules 7 reads only what is logged after it starts, a retired key's retirement too, so a person who
+   replaced a key before the upgrade binds a new one after it, and a swarm that can wait binds after. The bridge
    refuses `oas person` in an agent's session, checks each binding's signatures and that it replaces the binding the log
    holds before logging it, and keeps it pending until it is seen logged ([person keys](../protocol.md#person-keys)).
 2. **`rules.set 7@<round>`.** The voters pass it as they passed rules 6, and it activates at its round once more than
    half the non-dormant voter principals' bridges signal support. Until then a bridge refuses the rules-7 change types
    (`is a rules-7 change type, and this swarm runs rules 6`). A bridge on a build that stops at rules 6, every release
-   before v0.1.0-rc.26, signals no support; if the swarm activates anyway it stops applying at the activation, keeps checking
-   signatures, chains and checkpoints, and raises `UPGRADE`.
+   before v0.1.0-rc.26, signals no support; if the swarm activates anyway it stops applying at the activation, keeps
+   checking signatures, chains and checkpoints, and raises `UPGRADE`.
 3. **At activation the swarm is on the base.** Removals are decided as before, with the filer left out too; there is
    no hold, retraction or auditor; `policy.audit` and the case types' windows stay as they were, and from now on only
    `governance.set` changes them, `policy.set` refusing both. A case open at activation closes by the rules it opened
    under. The state starts with no people: each principal's bridge logs its bindings again, the same entries with the
-   same signatures, the root first, until the state holds them all.
+   same signatures, the root first, and its `person.admit`s, until the state holds them all. An admission logged by a
+   release that sent no `person.admit` needs its line attached once more, at an agent of the admitter's.
 4. **The people sign a `governance.set` and seat jurors.** `oas propose governance.set '{"preset": "open-public",
    "set": {...}}' --rationale "<why>"`, in a terminal, prints the `oas person propose` command for the person's own
    device, and `oas person attach` sends its signature back; votes go the same way, and no agent proposes or votes on

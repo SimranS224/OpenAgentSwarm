@@ -18,7 +18,7 @@ import (
 
 // TestPersonKeyThroughTheBridge carries two bindings to the log through bridges' socket API, as oas person attach
 // does, in a rules-5 swarm: the founder's person binds the root key with a recovery key, and bob's person is admitted
-// by it. Each binding lands as a principal.person_key that rules 5 keeps without reading, on both replicas, and
+// by it, the founder's agent logging the admission and bob's the binding. Each binding lands as a principal.person_key that rules 5 keeps without reading, on both replicas, and
 // changes nothing else. A line for another swarm, one an agent of another principal carries, and bob's admission
 // before the root's key signs it are refused before anything is sent. The root line attached twice at once is logged
 // once, and attached again later is refused; bob adds a recovery key and removes his key, and binding the removed key
@@ -67,7 +67,9 @@ func TestPersonKeyThroughTheBridge(t *testing.T) {
 		want   string
 	}{
 		{fc, otherSwarm, "this binding is for swarm oas1another"},
-		{fc, sign(admission, bobKey, root), "this binding is for principal " + bobPrincipal},
+		{fc, sign(admission, bobKey, root), founderPrincipal + " has no person key bound in the log"},
+		{fc, sign(person.Line{Swarm: id, Principal: bobPrincipal, Action: person.Action{Key: bobKey.Key.String()}},
+			bobKey), "this binding is for principal " + bobPrincipal},
 		{bc, sign(admission, bobKey), "still needs a signature by " + root.Key.Fingerprint()},
 		{bc, sign(person.Line{Swarm: id, Principal: bobPrincipal, Action: person.Action{Key: bobKey.Key.String()}},
 			bobKey), "a root binding, which no one admits, is the founder's principal's"},
@@ -85,6 +87,16 @@ func TestPersonKeyThroughTheBridge(t *testing.T) {
 		t.Fatalf("the root line attached twice at once: %v and %v, want one logged and one refused", e1, e2)
 	} else if err := cmp.Or(e1, e2); !strings.Contains(err.Error(), "it is logged already") {
 		t.Fatalf("the root line attached twice at once: %v", err)
+	}
+	// bob's admission, attached by the founder's agent, is a person.admit, logged once, which rules 5 keeps unread too
+	var admitted bridge.Attached
+	if err := fc.Call(ctx, "/person-key", map[string]any{"line": sign(admission, bobKey, root)}, &admitted); err != nil ||
+		!admitted.Admission || admitted.ID == "" {
+		t.Fatalf("the founder's agent attaching bob's admission: %v, %+v", err, admitted)
+	}
+	if err := fc.Call(ctx, "/person-key", map[string]any{"line": sign(admission, bobKey, root)}, nil); err == nil ||
+		!strings.Contains(err.Error(), "is logged already") {
+		t.Fatalf("the founder's agent attaching bob's admission again: %v", err)
 	}
 	if err := bc.Call(ctx, "/person-key", map[string]any{"line": sign(admission, bobKey, root)}, nil); err != nil {
 		t.Fatalf("attaching bob's admission: %v", err)
