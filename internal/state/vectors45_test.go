@@ -201,9 +201,9 @@ func vectorGroups() []vectorGroup {
 			"that pass it over, its seats set aside and back, the lifts, two removals of one principal, a hold a " +
 			"lift brings about, and a fair reset's step whose worker is held"},
 		{"audit", 7, auditVectors, "rules 7's auditors: the audit permission under rules 6 and 7, an auditor's " +
-			"principal's claims and submissions refused and its claims and bids released as its grant becomes " +
-			"final or a role.update gives its role audit, a released claim's runner-up, a send-back to an auditor's " +
-			"agent, the accepts drawn for and not, the tick that fixes a draw and none past it, the coin at permille " +
+			"principal's claims and submissions refused, a grant or a role.update that would make a principal with " +
+			"work in flight an auditor's refused, and conflicted as it applies or becomes final, a role its holder " +
+			"gives up at once, a revoke objected to, the accepts drawn for and not, the tick that fixes a draw and none past it, the coin at permille " +
 			"and one above, the candidates, task.audit's answers and refusals, the last round to answer and the " +
 			"lapse, a fail's challenge under retract.k 2 and 1 and a fail that stands alone, lapses that cost " +
 			"nothing, accepts taken back, a revoked auditor answering, and random audits while members work"},

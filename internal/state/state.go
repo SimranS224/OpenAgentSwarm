@@ -1455,7 +1455,6 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	s.closeProposals(index)
 	s.settleVoters(index)
 	s.activate()
-	s.releaseAuditors()
 	return eff, nil
 }
 
@@ -1687,7 +1686,6 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 	s.closeProposals(s.Entries)
 	s.settleVoters(s.Entries)
 	s.activate()
-	s.releaseAuditors()
 	return nil
 }
 
@@ -3009,7 +3007,6 @@ func (s *State) final(index int64, id string, meta proto.Meta, act proto.Action)
 	}
 	s.settleVoters(index)
 	s.activate()
-	s.releaseAuditors()
 	return nil
 }
 

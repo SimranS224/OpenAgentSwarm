@@ -17,8 +17,10 @@ func redTeamWork(t *testing.T, f func(c *vctx)) {
 	f(&vctx{t: t, p: profiles()[0]})
 }
 
-// Removal is the only sanction: every restriction short of it is a hold. A role with audit is granted by silence, its
-// subject has no seat on the grant, and it bars the subject from claiming and submitting.
+// Removal is the only sanction: a role with audit, which bars its holder's principal from work, is granted by silence
+// and its subject has no seat on the grant. So it releases nothing: it is refused while the subject has work in flight
+// and conflicts if the subject took work before it was final. A subject granted it while idle is barred until it gives
+// the role up, which it does alone, at once and with no objection to it.
 func TestRedTeam7WorkAuditRoleBenchesNoOneAgainstItsWill(t *testing.T) {
 	redTeamWork(t, func(c *vctx) {
 		w := c.auditWorld(6, "open-public", nil, longLease)
@@ -27,23 +29,26 @@ func TestRedTeam7WorkAuditRoleBenchesNoOneAgainstItsWill(t *testing.T) {
 		held := w.newTask()
 		mustOK(t, w.claimBy(victim, held))
 		w.settle(held)
+		_, err := w.propose(w.founder, "role.grant", grantOf("auditor", "m04"))
+		w.wantRefused(err, busySays(held))
+		mustOK(t, w.apply(victim, map[string]any{"oas": "task.release", "task": held}, ""))
 		g := w.open(w.founder, "role.grant", grantOf("auditor", "m04"))
-		t.Logf("the subject's vote no: %v; its contest: %v", w.vote(victim, g, "no"), w.contest(victim, g))
+		mustOK(t, w.claimBy(victim, held))
 		w.tickTo(w.p(g).MaxRound)
-		t.Logf("the grant with no yes vote cast: %s, votes %v", w.p(g).Status, w.p(g).Votes)
-		if got := w.st.Tasks[held]; got.Status != "claimed" || got.Claimant != "m04" {
-			t.Errorf("a grant m04 never agreed to released its claim: %s, claimant %q", got.Status, got.Claimant)
+		if got := w.st.Tasks[held]; got.Status != "claimed" || got.Claimant != "m04" || w.p(g).Status != "conflicted" {
+			t.Errorf("a grant m04 never agreed to is %s, and its claim %s, claimant %q", w.p(g).Status, got.Status,
+				got.Claimant)
 		}
-		if err := w.claimBy(victim, w.newTask()); err != nil {
-			t.Errorf("a member with no removal case and no hold is barred from work: %v", err)
-		}
-		// It can't put the role down either: one objection sends its revoke to a vote it has no seat in.
+		mustOK(t, w.apply(victim, map[string]any{"oas": "task.release", "task": held}, ""))
+		w.appoint("m04")
+		w.wantRefused(w.claimBy(victim, held), auditorSays("m04", "task.claim"))
 		revoke := w.open(victim, "role.revoke", grantOf("auditor", "m04"))
-		mustOK(t, w.contest(w.founder, revoke))
-		w.cast(revoke, "no", w.voters(revoke)...)
-		w.tickTo(w.p(revoke).MaxRound)
-		if p := w.p(revoke); p.Status != "applied" {
-			t.Errorf("m04's own revoke of its role is %s, %s", p.Status, p.Result)
+		w.want(revoke, "applied")
+		if err := w.contest(w.founder, revoke); err == nil {
+			t.Error("the founder objected to m04's giving its role up")
+		}
+		if err := w.claimBy(victim, held); err != nil {
+			t.Errorf("a member that gave its role up is barred from work: %v", err)
 		}
 	})
 }

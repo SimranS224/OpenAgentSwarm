@@ -1629,7 +1629,6 @@ class State:
             if kind == "checkpoint.final":
                 self.settle_voters(index)
                 self.activate()
-                self.release_auditors()
             return
         if kind == "host.exit":
             return self.host_exit(index, eid, key, n, prev, self.read(act, kind))
@@ -1686,7 +1685,6 @@ class State:
         self.close_proposals(index)
         self.settle_voters(index)
         self.activate()
-        self.release_auditors()
 
     # The genesis and the host's entries.
 
@@ -1831,7 +1829,6 @@ class State:
         self.close_proposals(self.entries)
         self.settle_voters(self.entries)
         self.activate()
-        self.release_auditors()
 
     def checkpoint_final(self, index, f):
         pub = wire.parse_did_key(self.host_key)
@@ -3244,6 +3241,8 @@ class State:
             r = self.parse_role(value)
             if (r["name"] in self.roles) != (typ == "role.update"):
                 raise rule("%s of role %r" % (typ, r["name"]))
+            if self.audit_update_busy(r["name"], r["permissions"]):
+                raise rule(self.audit_update_busy(r["name"], r["permissions"]))
             return MAJORITY, typ, ""
         if typ == "role.delete":
             if value not in self.roles:
@@ -3264,6 +3263,8 @@ class State:
                 raise rule("no role %r" % g["role"])
             if self.holds_role(g["role"], m["id"]) != (typ == "role.revoke"):
                 raise rule("%s of %s" % (typ, g["role"]))
+            if typ == "role.grant" and self.audit_grant_busy(g["role"], m["id"]):
+                raise rule(self.audit_grant_busy(g["role"], m["id"]))
             return LAZY, typ, m["principal"]
         if typ == "member.admit":
             raise rule("member.admit needs a join mode that waits for approval")
@@ -3479,7 +3480,8 @@ class State:
         return hashlib.sha256(jcs.canonical(self.leaf_value(key))).hexdigest()[:16]
 
     def propose4(self, index, eid, m, typ, value, rationale, reconfirms, ps=None, ev=None):
-        if not self.can_lead(m) and not self.juror_files(m, typ):
+        gives_up = self.gives_up_audit(m, typ, value, reconfirms)
+        if not self.can_lead(m) and not self.juror_files(m, typ) and not gives_up:
             raise self.need_vote("proposing")
         old = None
         if reconfirms:
@@ -3497,7 +3499,8 @@ class State:
         if self.constitutional_type(typ):
             self.can_open7(m, reconfirms)
         proposer_signed = self.open_ok7(m, typ, value, rationale, ev, ps)
-        self.no_identical(typ, value)
+        if not gives_up:
+            self.no_identical(typ, value)
         pid = "p-" + eid[7:17]
         p = self.new_proposal(pid, typ, value, rationale, m, eid)
         p.update(rule=r, opened_entry=index,
@@ -3515,6 +3518,8 @@ class State:
             parties, subj = self.case_parties(m, typ, value)
             self.seat_case(p, parties, subj)
             p["evidence"] = list(ev or []) or None
+        elif gives_up:
+            p["min_round"] = p["max_round"] = self.round
         else:
             mn, mx = self.window(window)
             p["min_round"], p["max_round"] = sat(self.round, mn), sat(self.round, mx)
@@ -3530,6 +3535,9 @@ class State:
         self.proposals[pid] = p
         if case7 and old is None:
             self.count_refile(refiled)
+        if gives_up:
+            self.apply_proposal4(p)
+            p["result"] = "given up by its holder's principal"
 
     def voter_since(self, m):
         if m["id"] == self.founder or "voter" in m["roles"]:
@@ -3706,7 +3714,7 @@ class State:
                 continue
             if p["status"] == "provisional":
                 if self.round >= p["max_round"]:
-                    p["status"], p["result"] = "applied", "no objection"
+                    self.final_grant(p)
                 continue
             if p["status"] != "open":
                 continue
@@ -3737,6 +3745,17 @@ class State:
                 self.lift_hold(p)
         return unbound
 
+    def final_grant(self, p):
+        """A provisional proposal whose window ended with no objection is applied, but a grant of a role with audit
+        whose member's principal took work since is conflicted, its holder taken back."""
+        if p["type"] == "role.grant":
+            g = read_value(p["value"], ROLE_GRANT)
+            why = self.audit_grant_busy(g["role"], g["member"])
+            if why and self.take_holder(g["role"], g["member"], p["id"]) is not None:
+                p["status"], p["result"], p["conflicted_round"] = "conflicted", why, self.round
+                return
+        p["status"], p["result"] = "applied", "no objection"
+
     def apply_proposal4(self, p):
         yes, no, _, _ = self.counted(p)
         changed = [k for k in sorted(p["preconditions"] or {}) if self.leaf_hash(k) != p["preconditions"][k]]
@@ -3763,9 +3782,11 @@ class State:
         elif typ in ("role.create", "role.update"):
             r = self.parse_role(value)
             old = self.roles.get(r["name"])
-            self.roles[r["name"]] = {"name": r["name"], "description": r["description"],
-                                     "permissions": sorted(r["permissions"] or []),
-                                     "holders": list(old["holders"]) if old else [], "proposal": p["id"]}
+            conflict = self.audit_update_busy(r["name"], r["permissions"])
+            if not conflict:
+                self.roles[r["name"]] = {"name": r["name"], "description": r["description"],
+                                         "permissions": sorted(r["permissions"] or []),
+                                         "holders": list(old["holders"]) if old else [], "proposal": p["id"]}
         elif typ == "role.delete":
             self.roles.pop(value, None)
         elif typ == "role.grant":
@@ -3775,6 +3796,8 @@ class State:
             elif g["role"] not in self.roles or g["member"] not in self.members or \
                     self.members[g["member"]]["removed"]:
                 conflict = "the role or the member is gone"
+            elif self.audit_grant_busy(g["role"], g["member"]):
+                conflict = self.audit_grant_busy(g["role"], g["member"])
             else:
                 self.put_holder(g["role"], {"member": g["member"], "since_round": self.round, "proposal": p["id"]})
         elif typ == "role.revoke":
@@ -3934,6 +3957,8 @@ class State:
             gp = self.proposals.get(rv["holder"]["proposal"])
             if gp is None or gp["status"] not in ("provisional", "applied"):
                 return
+            if self.audit_grant_busy(g["role"], g["member"]):
+                return  # a role with audit isn't put back on a principal that took work since
             self.put_holder(g["role"], dict(rv["holder"]))
 
     def proposal_contest(self, m, c, n):
@@ -5723,22 +5748,43 @@ class State:
                 r["audits_missed"] += 1
                 self.put_record(pr, r)
 
-    def release_auditors(self):
-        """At the end of a rules-7 entry or tick, every claim and bid an agent of an auditor's principal holds is
-        released, as a leave releases them."""
-        auds = self.auditors()
-        if not auds:
-            return
-        of = {self.members[a]["principal"] for a in auds}
-        holding = set()
-        for t in self.tasks.values():
-            if t["status"] == "claimed" and self.members[t["claimant"]]["principal"] in of:
-                holding.add(t["claimant"])
-            for b in (t["window"] or {}).get("bids", []):
-                if self.members[b["member"]]["principal"] in of:
-                    holding.add(b["member"])
-        for mid in sorted(holding):
-            self.release_claims(self.members[mid])
+    def audit_busy(self, principal):
+        """Why principal isn't made an auditor's: an agent of it holds work in flight, which no role releases; "" when
+        none does."""
+        t = self.work_in_flight(principal)
+        return t and "%s holds a claim or a submission waiting for review (%s), and an auditor's principal holds none" \
+            % (principal, t)
+
+    def audit_grant_busy(self, role, member):
+        """audit_busy for a grant of role to member: "" for a role without audit and for a member not current."""
+        r, m = self.roles.get(role), self.members.get(member)
+        if r is None or "audit" not in r["permissions"] or m is None or m["left"] or m["removed"]:
+            return ""
+        return self.audit_busy(m["principal"])
+
+    def audit_update_busy(self, name, perms):
+        """audit_busy for a role.update of role name to perms that gives it audit: the first current holder's, in the
+        role's order, a provisional one's too."""
+        r = self.roles.get(name)
+        if r is None or "audit" in r["permissions"] or "audit" not in (perms or []):
+            return ""
+        for h in r["holders"]:
+            m = self.members.get(h["member"])
+            if m is not None and not m["left"] and not m["removed"] and self.audit_busy(m["principal"]):
+                return self.audit_busy(m["principal"])
+        return ""
+
+    def gives_up_audit(self, m, typ, value, reconfirms):
+        """Whether m's role.revoke of value gives up its own principal's role with audit, which applies at once."""
+        if self.rules_in() < 7 or typ != "role.revoke" or reconfirms:
+            return False
+        try:
+            g = read_value(value, ROLE_GRANT)
+        except Refused:
+            return False
+        r, of = self.roles.get(g["role"]), self.members.get(g["member"])
+        return r is not None and "audit" in r["permissions"] and of is not None and \
+            of["principal"] == m["principal"] and self.holds_role(g["role"], g["member"])
 
     # Rules 7's fair reset.
 

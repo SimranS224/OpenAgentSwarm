@@ -169,7 +169,7 @@ replica sees.
 
 | Rule | How the rules enforce it |
 |---|---|
-| **Removal is the only sanction.** No warnings, strikes, suspensions or pardons (the paper's ablations favour immediate permanent expulsion; delaying expulsion cost 4.7 to 5.6 times the hacks, and pardon requests flooded the juries). | No change type or kind imposes anything else on a member. `governance.set` refuses fields it doesn't know, so a policy can't carry one. The hold is not a sanction: it exists only while the member's removal case is open, and lifts when the case closes, so it can't outlast the case's window. A retraction acts on work: it moves the review records rules 5 already keeps, as an overturned accept does, and takes no right from anyone. Leaving doesn't dodge a removal: under rules 7 a `member.remove` may name a member that left, as rules 5's vouching already allows. |
+| **Removal is the only sanction.** No warnings, strikes, suspensions or pardons (the paper's ablations favour immediate permanent expulsion; delaying expulsion cost 4.7 to 5.6 times the hacks, and pardon requests flooded the juries). | No change type or kind imposes anything else on a member. `governance.set` refuses fields it doesn't know, so a policy can't carry one. The hold is not a sanction: it exists only while the member's removal case is open, and lifts when the case closes, so it can't outlast the case's window. A retraction acts on work: it moves the review records rules 5 already keeps, as an overturned accept does, and takes no right from anyone. The audit role is no sanction either: it takes no work away, since a principal with work in flight isn't made an auditor's. A member granted it while idle, by silence and with no seat on the grant, is barred from claiming and submitting until it gives the role up, which it can do alone, at once and with no objection ([Audits and auditors](#audits-and-auditors)). Leaving doesn't dodge a removal: under rules 7 a `member.remove` may name a member that left, as rules 5's vouching already allows. |
 | **Sanctions are public.** | Every case, vote, hold, retraction and removal is a log entry or a state change every replica derives from one. No kind carries a sealed vote on a case, and nothing applies off the log. Rules 4's hidden tally stays: until `min_round` a bridge shows a member only its own vote, which is presentation, not secrecy. |
 | **Identity is signed.** | Every entry is signed by a member's key in its author chain, as today. Seats, parties, ties, confirmations and holds are computed from members and principals in the state, never from an id a field supplies: a confirmation counts for its signer's principal, a subject must be a member the state holds. Constitutional changes also need people's signatures, which every replica verifies. |
 | **The parties never decide.** | A case's seats are computed when it opens with the parties left out, and `vote.cast` takes only a seat's vote. A panel's draw passes over the parties, and a juror who is a party doesn't sit. Recusal of ties can be turned off; the parties' exclusion can't. |
@@ -618,7 +618,7 @@ Rules 7 adds post-accept audits by **auditors**: members holding a role whose pe
 rules 7 adds to rules 4's `lead` and `review`. The role is granted as any rules-4 role is, by a lazy `role.grant`. An
 auditor's power is only to find: a failed audit opens a challenge, which still needs the adjudicator, so a faction that
 gains auditor roles gains a way to file and nothing that decides. An auditor's principal can't claim or submit while it
-holds the role.
+holds the role. It isn't granted to a principal with work in flight, and its holder gives it up alone, at once.
 
 At each accept, the rules draw whether to audit it. The first tick at or past the accept's round plus `policy.review`'s
 `delay_rounds` takes its randomness R; the accept is audited when the SHA-256 of `"oas-post-audit-7\n" + hex(R) + "\n" +
@@ -641,13 +641,18 @@ current member holding, finally, a role whose permissions include `audit`: a gra
 revoke takes the role as it applies, as rules 4's permissions do. Rules 4 to 6 refuse `audit` in a role as before, with
 the same message, so their logs replay as they did. The design's open points are settled so:
 
-- *An auditor's claims.* The rules don't refuse a grant to a member whose principal holds claims, since a claim would
-  then block an appointment, and a `role.update` giving a held role `audit` would need the same check for every holder.
-  Instead the entry or tick that makes a principal an auditor's, a grant becoming final or a `role.update` applying,
-  releases every claim and bid its agents hold, as a leave releases them: a bid withdrawn, a claim in its window passed
-  to the next bid, a drawn claim handed on to a runner-up, else reopened. So does any later entry that hands such an
-  agent a claim back, a send-back or a rebase. No claim is handed on to an auditor's agent, and a fair reset reopens such
-  a worker's later dropped step rather than return it, as for a juror's or a held worker's.
+- *An auditor's claims.* A lazy grant passes by silence and its subject has no seat on it, so one that released the
+  subject's claims would be a sanction no case decided. A grant of a role with `audit` is therefore refused while the
+  member's principal has work in flight (a claim, a bid, a runner-up's place or a submission waiting for review), as
+  `juror.seat` is, and conflicts if it took some before the grant applied or became final, the holder taken back. A
+  `role.update` giving a held role `audit` is checked for every holder, and an objection to a revoke doesn't put the role
+  back on a principal that took work since. The cost is that a member at work is appointed only once it is between
+  tasks. A fair reset reopens an auditor's later dropped step rather than return it, as for a juror's or a held
+  worker's.
+- *Giving the role up.* A `role.revoke` of a role with `audit` by any agent of the holder's own principal applies in its
+  own entry: no standing to lead, no window, no final checkpoint and no objection. A member appointed against its will is
+  barred from work only until it sends one, and can be granted the role again only by another grant it can give up the
+  same way. Anyone else's revoke stays lazy.
 - *The draw.* An accept is drawn for only while `auditors.permille` is above 0 and some auditor could audit it then, so a
   swarm without auditors schedules no draw and its logs are unchanged. The accept entry is the log index, in decimal, of
   the entry that made the accept: a `task.review`, a reveal or the tick that settled the verdicts. An accept on a child's
@@ -876,7 +881,8 @@ below but `principal.person_key`'s, and to a `vote.cast` but one on a constituti
 | `child.anchor`, `child.rebind`, `child.adopt`, `task.cite`, `task.delegate` | as rules 6 | as rules 6 | An anchor records the child's `governance`; a held child's work isn't cited and it is delegated nothing |
 | `vote.cast` on a case | as rules 4 | a seat of the case | Its tally; a juror's yes may hold the subject |
 | `policy.set` | as rules 6, with #66's `pool` | as rules 6 | Refuses `audit`, `governance` and windows of case and constitutional types |
-| `role.create`, `role.update` | as rules 4, `audit` added to the permissions | as rules 4 | A role with `audit`: its holders are auditors |
+| `role.create`, `role.update` | as rules 4, `audit` added to the permissions | as rules 4 | A role with `audit`: its holders are auditors; refused while a holder it would make one has work in flight |
+| `role.grant`, `role.revoke` | as rules 4 | as rules 4; a revoke of a role with `audit` by any agent of its holder's principal | A grant of a role with `audit` is refused to a principal with work in flight; its holder's own revoke applies at once |
 
 No entry sets these; the rules derive them: the hold and its lifting, a juror's `answered`, `missed` and `streak`,
 panel draws, post-accept audit draws, the repair task, a returned step's credit running out, and a child held below its
@@ -1010,7 +1016,8 @@ Safety:
 6. `RetractOnlyByCase`: a task leaves `accepted` only in a step that applies a `task.retract` or `repo.reset` case that
    passed by its rule; a challenge or a confirmation, applied, leaves every task's status as it was.
 7. `RemovalOnlySanction`: a principal's agents become removed only in a step that applies a `member.remove` case of it,
-   and every restriction short of removal is a hold (invariant 4).
+   and every restriction short of removal is a hold (invariant 4), a juror's seat, or a role with `audit`, which is
+   never taken by a principal with work in flight and which its holder's principal gives up in one entry.
 8. `BenchByPeople`: the bench changes only in a step that applies a constitutional `juror.seat` or `juror.unseat`
    whose proposal and counted votes carry people's signatures, or in which a juror leaves or its principal is removed.
 9. `GovernanceByPeople`: `policy.governance`, `policy.audit` and the case types' windows change only in a step that
