@@ -32,6 +32,7 @@ import { longThread, pageMeta, pageTitle, sentences, snippet, swarmName, taskTwi
 import { claimCommand, joinContext } from "@/lib/join";
 import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import { followFrom } from "@/lib/followFrom";
+import { verdictOf } from "@/lib/settle";
 import { storyOf } from "@/lib/taskstory";
 import type { Detail, Related, TaskDetail } from "@/lib/types";
 import { proposalHref } from "@/lib/logPaths";
@@ -124,7 +125,7 @@ export default async function TaskPage({ params }: Props) {
   // The swarm's events after the newest this read of the task holds change its status and add to its thread in place.
   const after = task.thread.length ? task.thread.reduce((n, p) => Math.max(n, p.index), -1) : d.entries - 1;
   const latest = [...story.thread].reverse().find((p) => p.kind.startsWith("task.") && p.time);
-  const step = latest && { kind: latest.kind, actor: latest.actor, time: latest.time!, back: latest.decision === "send_back" };
+  const step = latest && { kind: latest.kind, actor: latest.actor, time: latest.time!, back: latest.decision === "send_back", sealed: verdictOf(latest) === "sealed" };
   const live = {
     swarm: d.id,
     from: followFrom(d.entries, r.at, after, at),

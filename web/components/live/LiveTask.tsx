@@ -103,7 +103,16 @@ const DID: Record<string, string> = { "task.create": "created", "task.claim": "c
 
 /** The latest step, edged in amber once the feed brought it. */
 function LastStep({ s, base, live }: { s: Step; base: string; live: boolean }) {
-  const what = isVerdict(s.kind) ? (s.back ? "sent back" : s.sealed ? "reviewed under seal" : "accepted") : (DID[s.kind] ?? "changed");
+  const what =
+    s.kind === "task.reveal"
+      ? `${s.back ? "send-back" : "accept"} revealed`
+      : isVerdict(s.kind)
+        ? s.back
+          ? "sent back"
+          : s.sealed
+            ? "reviewed under seal"
+            : "accepted"
+        : (DID[s.kind] ?? "changed");
   return (
     <span className="tag" style={live ? { borderColor: "color-mix(in srgb, var(--amber) 45%, var(--line-2))" } : undefined}>
       {what} by{" "}

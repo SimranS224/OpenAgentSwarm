@@ -4056,6 +4056,7 @@ export const PAGES: Row[] = [
           await expect(p.locator(".post .verb.accepted", { hasText: /^revealed an accept$/ })).toHaveCount(1);
           await expect(p.getByText(/gave a sealed verdict on attempt 1, hidden until every reviewer is drawn/)).toHaveCount(1);
           await expect(p.getByText(/revealed a verdict: accept/)).toHaveCount(1);
+          await expect(p.locator(".task-tags")).toContainText("accept revealed by");
         },
     lacks: /sent the work back|sent attempt 1 back/,
   },
@@ -4068,6 +4069,8 @@ export const PAGES: Row[] = [
       ? undefined
       : async (p) => {
           await expect(p.locator(".post .verb", { hasText: /^gave a sealed verdict$/ })).toHaveCount(1);
+          await expect(p.locator(".task-tags")).toContainText("reviewed under seal by");
+          await expect(p.locator(".task-tags")).not.toContainText(/accepted|sent back/);
         },
     lacks: old ? /sealed verdict/ : /sent the work back|accepted the work/,
   },
