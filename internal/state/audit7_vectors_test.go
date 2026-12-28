@@ -547,6 +547,56 @@ func auditVectors() []vector {
 			w.want(g, "passed")
 			gaveUp(w.by["m03"], "m03")
 		}},
+		{"audit/work in flight stops no role.update of a role that has audit already, nor a grant or an update whose " +
+			"holder left, as such a holder makes no one an auditor's, and a re-confirm of a revoke isn't its holder's " +
+			"giving the role up", func(c *vctx) {
+			w := c.peopleWorld("earned", 6, designReview, longLease, func(g *Genesis) {
+				g.Policy.Windows = map[string]Window{"role.grant": {Min: 100, Max: 1000},
+					"role.revoke": {Min: 100, Max: 1000}, "role.update": {Min: 10, Max: 20}}
+				g.Policy.Reconfirm = 5000
+			})
+			m2b, m3b, m4b := w.joinUnder("m02-b", w.by["m02"]), w.joinUnder("m03-b", w.by["m03"]), w.joinUnder("m04-b", w.by["m04"])
+			w.pass(w.founder, "role.create", auditorRole)
+			w.pass(w.founder, "role.create", `{"name":"helper","description":"","permissions":["review"]}`)
+			helper := w.open(w.founder, "role.grant", grantOf("helper", "m03"))
+			w.tickTo(w.p(helper).MaxRound)
+			gone := w.open(w.founder, "role.grant", grantOf("auditor", "m02"))
+			mine := w.open(w.founder, "role.grant", grantOf("auditor", "m05"))
+			w.tickTo(w.p(mine).MinRound)
+			w.want(mine, "provisional")
+			tids := []string{w.newTask(), w.newTask(), w.newTask()}
+			for i, a := range []*actor{m2b, m3b, w.by["m05"]} {
+				mustOK(c.t, w.claimBy(a, tids[i]))
+			}
+			mustOK(c.t, w.apply(w.by["m02"], map[string]any{"oas": "member.leave"}, ""))
+			mustOK(c.t, w.apply(w.by["m03"], map[string]any{"oas": "member.leave"}, ""))
+			for _, u := range []string{`{"name":"auditor","description":"again","permissions":["audit"]}`,
+				`{"name":"helper","description":"","permissions":["review","audit"]}`} {
+				pid := w.open(w.founder, "role.update", u)
+				w.cast(pid, "yes", w.founder)
+				w.tickTo(w.p(pid).MinRound)
+				w.want(pid, "applied")
+			}
+			w.tickTo(w.p(gone).MaxRound)
+			w.want(gone, "applied")
+			w.want(mine, "conflicted")
+			for i, a := range []*actor{m2b, m3b, w.by["m05"]} {
+				if t := w.st.Tasks[tids[i]]; t.Status != "claimed" || t.Claimant != a.id {
+					c.t.Fatalf("%s's claim: %+v", a.id, t)
+				}
+			}
+			first := w.open(w.founder, "role.grant", grantOf("auditor", "m04"))
+			w.tickTo(w.p(first).MaxRound)
+			other := w.open(w.founder, "role.revoke", grantOf("auditor", "m04"))
+			w.want(w.open(m4b, "role.revoke", grantOf("auditor", "m04")), "applied")
+			again := w.open(w.founder, "role.grant", grantOf("auditor", "m04"))
+			w.tickTo(w.p(again).MinRound)
+			w.want(again, "provisional")
+			w.want(other, "conflicted")
+			_, err := w.propose(m4b, "role.revoke", grantOf("auditor", "m04"), map[string]any{"reconfirms": other})
+			w.wantRefused(err, "proposing needs ")
+			w.want(w.open(m4b, "role.revoke", grantOf("auditor", "m04")), "applied")
+		}},
 		{"audit/a provisional grant of a role with audit is given up as a final one is; an objection to a revoke of " +
 			"one puts the role back on an idle principal, and not on one that took work since", func(c *vctx) {
 			w := c.auditWorld(7, "open-public", nil, longLease)
