@@ -18,6 +18,7 @@ import (
 	sumtlog "golang.org/x/mod/sumdb/tlog"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/peernet"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
@@ -55,7 +56,17 @@ func receiptLeaf(signed string) []byte {
 const witnessRetry = 5 * time.Second
 
 // witnessClient bounds a call to a witness.
-var witnessClient = &http.Client{Timeout: 10 * time.Second}
+var witnessClient, publicWitnessClient = &http.Client{Timeout: witnessWait}, peernet.Client(witnessWait)
+
+const witnessWait = 10 * time.Second
+
+// witnessClient is the client this relay asks witnesses with.
+func (r *Relay) witnessClient() *http.Client {
+	if r.PublicPeers {
+		return publicWitnessClient
+	}
+	return witnessClient
+}
 
 // mailLog is the cosigning state of one swarm's mailbox log.
 type mailLog struct {
@@ -231,7 +242,7 @@ func (r *Relay) cosign(swarm string) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				signed, at, err := askWitness(w, cp, n, olds[w.vkey], prove)
+				signed, at, err := askWitness(r.witnessClient(), w, cp, n, olds[w.vkey], prove)
 				answered[i] = at
 				if err != nil {
 					r.log.Printf("%s: witness %s of the mailbox: %v", swarm, strings.SplitN(w.vkey, "+", 2)[0], err)
@@ -278,8 +289,8 @@ func (r *Relay) cosign(swarm string) {
 // proving consistency from old, the size it last cosigned as far as the relay knows (it answers 409 with its size
 // otherwise). It returns cp with the witness's cosignatures that verify under its key, and the size the witness said
 // it holds when it refused.
-func askWitness(w witnessTarget, cp []byte, n, old int64, prove func(n, m int64) (sumtlog.TreeProof, error)) ([]byte,
-	int64, error) {
+func askWitness(client *http.Client, w witnessTarget, cp []byte, n, old int64,
+	prove func(n, m int64) (sumtlog.TreeProof, error)) ([]byte, int64, error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		var proof sumtlog.TreeProof
 		if old > 0 && old < n {
@@ -289,7 +300,7 @@ func askWitness(w witnessTarget, cp []byte, n, old int64, prove func(n, m int64)
 			}
 			proof = p
 		}
-		resp, err := witnessClient.Post(strings.TrimSuffix(w.url, "/")+"/add-checkpoint", "text/plain; charset=utf-8",
+		resp, err := client.Post(strings.TrimSuffix(w.url, "/")+"/add-checkpoint", "text/plain; charset=utf-8",
 			bytes.NewReader(tlog.AddCheckpointRequest(old, proof, cp)))
 		if err != nil {
 			return nil, 0, err

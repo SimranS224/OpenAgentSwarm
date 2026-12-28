@@ -135,6 +135,9 @@ type Relay struct {
 	// them. Only posts count, never reads: a host's drain, a bridge's or a witness's reads and other relays' reads of
 	// follow notes all go on (admit).
 	Limits limits.Limits
+	// PublicPeers has the relay reach the witnesses its swarms' policies name at public addresses only
+	// (internal/peernet), as a relay on the internet should.
+	PublicPeers bool
 
 	dir    string
 	signer *tlog.Signer

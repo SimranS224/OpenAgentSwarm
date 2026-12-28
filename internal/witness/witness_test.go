@@ -287,6 +287,18 @@ func TestWitnessFollowsAHostsListsByDefault(t *testing.T) {
 			t.Fatalf("following lists %v: sources %+v", follow, src)
 		}
 	}
+	// Reading what it finds at public addresses only, it reads the list it was given, on loopback here, and not the
+	// relay's, on loopback too.
+	w, url := newWitness(t, t.TempDir())
+	w.PublicPeers = true
+	w.AddLogList(context.Background(), srv.URL+"/host/witness/logs")
+	host.grow(1)
+	if code, _, out := post(t, url, host.request(0)); code != http.StatusOK {
+		t.Fatalf("a log of the list it was given: %d %s", code, out)
+	}
+	if code, _, _ := post(t, url, relayLog.request(0)); code != http.StatusNotFound {
+		t.Fatalf("a log of a list found at a loopback address: %d, want 404", code)
+	}
 	if w, _ := newWitness(t, t.TempDir()); !w.FollowLists {
 		t.Fatal("a new witness doesn't follow its hosts' lists")
 	}

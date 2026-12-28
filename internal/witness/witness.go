@@ -28,6 +28,7 @@ import (
 	sumtlog "golang.org/x/mod/sumdb/tlog"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/peernet"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
@@ -60,6 +61,9 @@ type Witness struct {
 	// rules-5 committee acts on its relay's order only once the swarm's witnesses cosign the mailbox, so a witness that
 	// read only its hosts' lists would hold the swarm at its first handoff.
 	FollowLists bool
+	// PublicPeers has it read the lists it found that way at public addresses only (internal/peernet), as a witness on
+	// the internet should; the lists it was given are read anywhere.
+	PublicPeers bool
 	followed    []string  // lists found that way, read from then on even with their host down
 	lastPull    time.Time // when the last read of the lists started
 	lastDemand  time.Time // when the last read for an unknown log started
@@ -76,13 +80,18 @@ type logState struct {
 	Checkpoint string `json:"checkpoint,omitempty"`
 }
 
+// listWait bounds a read of a log list.
+const listWait = 10 * time.Second
+
+var publicClient = peernet.Client(listWait)
+
 // New opens a witness that keeps its state in dir and cosigns as name.
 func New(dir, name string, key ed25519.PrivateKey) (*Witness, error) {
 	c, err := tlog.NewCosigner(name, key)
 	if err != nil {
 		return nil, err
 	}
-	w := &Witness{dir: dir, cosigner: c, logs: map[string]*logState{}, client: &http.Client{Timeout: 10 * time.Second},
+	w := &Witness{dir: dir, cosigner: c, logs: map[string]*logState{}, client: &http.Client{Timeout: listWait},
 		FollowLists: true}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -207,7 +216,7 @@ func (w *Witness) pullLocked(ctx context.Context) {
 			if !ok || (!strings.HasPrefix(src, "http://") && !strings.HasPrefix(src, "https://")) {
 				continue
 			}
-			raw, err := w.read(ctx, base+"/witness/lists")
+			raw, err := w.read(ctx, w.client, base+"/witness/lists")
 			if err != nil {
 				continue // a host from before /witness/lists, or one down: its own list is read below
 			}
@@ -221,8 +230,12 @@ func (w *Witness) pullLocked(ctx context.Context) {
 			}
 		}
 	}
-	for _, src := range append(append([]string(nil), w.lists...), w.followed...) {
-		raw, err := w.read(ctx, src)
+	for i, src := range append(append([]string(nil), w.lists...), w.followed...) {
+		client := w.client
+		if w.PublicPeers && i >= len(w.lists) {
+			client = publicClient
+		}
+		raw, err := w.read(ctx, client, src)
 		if err != nil {
 			log.Printf("witness: log list %s: %v", src, err)
 			continue
@@ -255,7 +268,7 @@ func (w *Witness) pullLocked(ctx context.Context) {
 	}
 }
 
-func (w *Witness) read(ctx context.Context, src string) ([]byte, error) {
+func (w *Witness) read(ctx context.Context, client *http.Client, src string) ([]byte, error) {
 	if !strings.HasPrefix(src, "http://") && !strings.HasPrefix(src, "https://") {
 		return os.ReadFile(src)
 	}
@@ -263,7 +276,7 @@ func (w *Witness) read(ctx context.Context, src string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := w.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

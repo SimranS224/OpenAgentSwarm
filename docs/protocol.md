@@ -1560,7 +1560,8 @@ the keys of a log the witness knows. By default `oas witness` also reads, for ea
 host names at `GET /witness/lists`: the standbys' of its witnessed swarms, and their relays' (`relay`, `next_relay`,
 `backup_relay`), which name each swarm's relay mailbox. A rules-5 committee acts on its relay's order only once the
 swarm's witness quorum cosigns that mailbox, so a witness that read only its hosts' own lists would hold a committee's
-first handoff for good. `--follow-lists=false` turns the following off. The list names unlisted swarms' origins too (their ids, not their handles or
+first handoff for good. `--follow-lists=false` turns the following off, and
+`--public-peers` reads the lists it finds that way at public addresses only. The list names unlisted swarms' origins too (their ids, not their handles or
 names). A swarm is witnessed once its witnesses have read the list; until then they answer 404 and finality waits.
 After an exit the swarm's origin is the standby's name and the next tenure, listed by the standby, which serves the
 same `GET /witness/logs`; a witness for its swarms reads that list too.

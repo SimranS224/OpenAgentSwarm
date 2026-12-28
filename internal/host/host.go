@@ -34,6 +34,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/fed"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/limits"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/peernet"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
@@ -91,6 +92,11 @@ type Operator struct {
 
 // Host serves swarms.
 type Host struct {
+	// PublicPeers has the host reach the relays and witnesses its swarms' policies name at public addresses only
+	// (internal/peernet), as a host on the internet should; Config.WitnessURL, its operator's own, is reached anywhere.
+	// Set it before Run or Handler.
+	PublicPeers bool
+
 	cfg    Config
 	signer *tlog.Signer
 	drand  *drand.Client
@@ -123,8 +129,9 @@ type Swarm struct {
 	outdated  bool    // the swarm moved to rules this host doesn't apply, and its log says so
 	subs      map[chan int64]bool
 	sinceTick int
-	tickTry   time.Time // when this host last ticked the swarm, or tried to before a member's entry
-	stuck     bool      // a tick at a deadline failed: deadlines wait until an interval's tick goes through
+	tickTry   time.Time   // when this host last ticked the swarm, or tried to before a member's entry
+	ticking   atomic.Bool // Run is at work on the swarm
+	stuck     bool        // a tick at a deadline failed: deadlines wait until an interval's tick goes through
 	// The rate limiter and the checkpoints have locks of their own, so a member's message or poll doesn't wait on the
 	// swarm's lock, which an append holds while it writes to disk.
 	rateMu   sync.Mutex
@@ -260,17 +267,14 @@ func (h *Host) load(handle string) (*Swarm, error) {
 	}
 	s := &Swarm{Handle: handle, dir: dir, log: l, st: h.newState(), subs: map[chan int64]bool{},
 		rate: map[string][]time.Time{}, cosigned: map[int64][]byte{}, h: h}
+	ahead := readAhead(dir, l)
+	defer ahead.stop()
 	for i := int64(0); i < l.Size(); i++ {
-		leaf := l.Leaf(i)
-		raw, err := os.ReadFile(filepath.Join(dir, "msgs", hex.EncodeToString(leaf)))
+		m, err := ahead.next()
 		if err != nil {
 			return nil, fmt.Errorf("entry %d: %w", i, err)
 		}
-		var m proto.Message
-		if err := json.Unmarshal(raw, &m); err != nil {
-			return nil, err
-		}
-		id := "sha256:" + hex.EncodeToString(leaf)
+		id := "sha256:" + hex.EncodeToString(l.Leaf(i))
 		// The host validated every entry before appending it, so replay applies in place instead of copying the
 		// state per entry (which made restarts of busy swarms slow). A rule change that now rejects an old entry
 		// is still reported.
@@ -285,6 +289,9 @@ func (h *Host) load(handle string) (*Swarm, error) {
 			log.Printf("swarm %s: entry %d rejected on replay: %v", handle, i, err)
 		} else if eff.Kind == "host.exit" {
 			s.exits = append(s.exits, i)
+		}
+		if s.st.RulesIn() >= 4 {
+			ahead.verify(s.st.BeaconKey())
 		}
 	}
 	s.ID = s.st.SwarmID
@@ -556,10 +563,7 @@ func (s *Swarm) appendAsIsLocked(m proto.Message) (int64, string, error) {
 		default:
 		}
 	}
-	select {
-	case s.h.poke <- struct{}{}:
-	default:
-	}
+	s.h.wake()
 	return index, id, nil
 }
 
@@ -599,7 +603,17 @@ func (s *Swarm) writeMsg(leaf, canonical []byte) error {
 }
 
 // relayClient reads the swarm's relay. It names the host, so a relay's operator can tell its reads from members'.
-var relayClient = &http.Client{Timeout: 2 * time.Second}
+var relayClient, publicRelayClient = &http.Client{Timeout: relayWait}, peernet.Client(relayWait)
+
+const relayWait = 2 * time.Second
+
+// relayClient is the client this host reads relays with.
+func (h *Host) relayClient() *http.Client {
+	if h.PublicPeers {
+		return publicRelayClient
+	}
+	return relayClient
+}
 
 // DrainRelay logs the messages the swarm's relay holds that its log lacks, before a tick: a message that reached
 // only the relay, because a member couldn't reach this host for a while or the host was down, is logged rather than
@@ -624,7 +638,7 @@ func (s *Swarm) DrainRelay(ctx context.Context) {
 		return
 	}
 	req.Header.Set("User-Agent", "oas-host")
-	resp, err := relayClient.Do(req)
+	resp, err := s.h.relayClient().Do(req)
 	var entries []struct {
 		Index   int64           `json:"index"`
 		Message json.RawMessage `json:"message"`
@@ -1008,7 +1022,7 @@ func (s *Swarm) forcedEntries(ctx context.Context, rel state.Relay, below uint64
 	for {
 		var read []relay.Entry
 		for {
-			page, err := relay.FetchEntries(ctx, relayClient, rel.URL, s.st.SwarmID, int64(len(taken)+len(read)))
+			page, err := relay.FetchEntries(ctx, s.h.relayClient(), rel.URL, s.st.SwarmID, int64(len(taken)+len(read)))
 			if err != nil {
 				return nil, fmt.Errorf("reading relay %s before the first entry: %w", rel.Name, err)
 			}
@@ -1020,11 +1034,11 @@ func (s *Swarm) forcedEntries(ctx context.Context, rel state.Relay, below uint64
 		if s.st.CommitteeOn() == nil {
 			return read, nil
 		}
-		prove := relay.FetchConsistency(ctx, relayClient, rel.URL, s.st.SwarmID)
-		cp, _ := relay.FetchCheckpoint(ctx, relayClient, rel.URL, s.st.SwarmID)
+		prove := relay.FetchConsistency(ctx, s.h.relayClient(), rel.URL, s.st.SwarmID)
+		cp, _ := relay.FetchCheckpoint(ctx, s.h.relayClient(), rel.URL, s.st.SwarmID)
 		n, err := w.Take(read, cp, ws, quorum, prove)
 		if err == nil && n < len(read) && len(urls) > 0 {
-			if alt := relay.FetchFromWitnesses(ctx, relayClient, rel.VKey, s.st.SwarmID, urls); alt != nil {
+			if alt := relay.FetchFromWitnesses(ctx, s.h.relayClient(), rel.VKey, s.st.SwarmID, urls); alt != nil {
 				var more int
 				more, err = w.Take(read[n:], alt, ws, quorum, prove)
 				n += more
@@ -1108,12 +1122,26 @@ func (s *Swarm) Finalize() error {
 	return err
 }
 
-// Run ticks every swarm until ctx ends, and looks for the join pause file every limits.PauseEvery meanwhile.
+// Run ticks every swarm until ctx ends, and looks for the join pause file every limits.PauseEvery meanwhile. Each swarm
+// is ticked on its own, so one whose relay or witness hangs holds up no other, and never twice at once: a swarm still
+// at work when its next tick comes skips it. Run returns once the ticks under way have ended.
 func (h *Host) Run(ctx context.Context) {
 	go h.pause.Watch(ctx, h.cfg.JoinPauseFile, "host", limits.PauseEvery, log.Printf)
 	if h.cfg.DisableTicks {
 		<-ctx.Done()
 		return
+	}
+	var running sync.WaitGroup
+	defer running.Wait()
+	start := func(s *Swarm, work func(context.Context)) {
+		if !s.ticking.CompareAndSwap(false, true) {
+			return
+		}
+		running.Go(func() {
+			work(ctx)
+			s.ticking.Store(false)
+			h.wake() // nextWake passed the swarm over meanwhile
+		})
 	}
 	t := time.NewTicker(h.cfg.TickEvery)
 	defer t.Stop()
@@ -1127,17 +1155,7 @@ func (h *Host) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			for _, s := range h.list() {
-				s.DrainRelay(ctx)
-				err := s.Tick(ctx, false)
-				if err != nil {
-					log.Printf("swarm %s: tick: %v", s.Handle, err)
-				}
-				s.mu.Lock()
-				s.stuck = s.stuck && err != nil
-				s.mu.Unlock()
-				if err := s.Finalize(); err != nil {
-					log.Printf("swarm %s: final checkpoint: %v", s.Handle, err)
-				}
+				start(s, s.onInterval)
 			}
 		case <-h.poke:
 			// Every entry pokes, and looking for the earliest deadline walks every task and proposal of every swarm, with
@@ -1157,15 +1175,13 @@ func (h *Host) Run(ctx context.Context) {
 				}
 			}
 		case <-wake.C:
+			now := h.drandNow()
 			for _, s := range h.list() {
-				if d, ok := s.deadline(); ok && d <= h.drandNow() {
-					s.DrainRelay(ctx)
-					if err := s.tick(ctx, true, d); err != nil {
-						log.Printf("swarm %s: tick at a deadline: %v", s.Handle, err)
-						s.mu.Lock()
-						s.stuck = true
-						s.mu.Unlock()
-					}
+				if s.ticking.Load() {
+					continue
+				}
+				if d, ok := s.deadline(); ok && d <= now {
+					start(s, func(ctx context.Context) { s.onDeadline(ctx, d) })
 				}
 			}
 		}
@@ -1173,6 +1189,40 @@ func (h *Host) Run(ctx context.Context) {
 		looked = time.Now()
 		wakeAt = looked.Add(next)
 		wake.Reset(next)
+	}
+}
+
+// wake has Run look again for the earliest deadline.
+func (h *Host) wake() {
+	select {
+	case h.poke <- struct{}{}:
+	default:
+	}
+}
+
+// onInterval is what Run does for a swarm every interval.
+func (s *Swarm) onInterval(ctx context.Context) {
+	s.DrainRelay(ctx)
+	err := s.Tick(ctx, false)
+	if err != nil {
+		log.Printf("swarm %s: tick: %v", s.Handle, err)
+	}
+	s.mu.Lock()
+	s.stuck = s.stuck && err != nil
+	s.mu.Unlock()
+	if err := s.Finalize(); err != nil {
+		log.Printf("swarm %s: final checkpoint: %v", s.Handle, err)
+	}
+}
+
+// onDeadline is what Run does for a swarm whose deadline at round d has come.
+func (s *Swarm) onDeadline(ctx context.Context, d uint64) {
+	s.DrainRelay(ctx)
+	if err := s.tick(ctx, true, d); err != nil {
+		log.Printf("swarm %s: tick at a deadline: %v", s.Handle, err)
+		s.mu.Lock()
+		s.stuck = true
+		s.mu.Unlock()
 	}
 }
 
@@ -1220,6 +1270,9 @@ func (h *Host) nextWake() time.Duration {
 		return wait
 	}
 	for _, s := range h.list() {
+		if s.ticking.Load() {
+			continue // it wakes Run when it is done
+		}
 		d, ok := s.deadline()
 		if !ok {
 			continue
@@ -1665,7 +1718,9 @@ func (h *Host) a2a(w http.ResponseWriter, r *http.Request, s *Swarm) {
 }
 
 // witnessClient bounds a call to a witness, so one that hangs doesn't hold up checkpoints.
-var witnessClient = &http.Client{Timeout: 10 * time.Second}
+var witnessClient, publicWitnessClient = &http.Client{Timeout: witnessWait}, peernet.Client(witnessWait)
+
+const witnessWait = 10 * time.Second
 
 // witnessRetry is how long the host waits before asking a witness that failed again.
 const witnessRetry = 5 * time.Second
@@ -1891,7 +1946,11 @@ func (s *Swarm) askWitness(w witnessTarget, cp []byte, n, old int64) ([]byte, er
 			}
 			proof = p
 		}
-		resp, err := witnessClient.Post(strings.TrimSuffix(w.url, "/")+"/add-checkpoint", "text/plain; charset=utf-8",
+		client := witnessClient
+		if s.h.PublicPeers && w.url != s.h.cfg.WitnessURL {
+			client = publicWitnessClient
+		}
+		resp, err := client.Post(strings.TrimSuffix(w.url, "/")+"/add-checkpoint", "text/plain; charset=utf-8",
 			bytes.NewReader(tlog.AddCheckpointRequest(old, proof, cp)))
 		if err != nil {
 			return nil, err

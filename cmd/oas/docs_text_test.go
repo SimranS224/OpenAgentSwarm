@@ -222,7 +222,7 @@ var cmdDocs = []cmdText{
 		service:  true,
 		required: []string{"url"},
 		sections: []docSection{
-			{"The host", []string{"dir", "name", "url", "listen", "allow-create", "max-file"}},
+			{"The host", []string{"dir", "name", "url", "listen", "allow-create", "max-file", "public-peers"}},
 			{"Its clock and witness", []string{"tick", "drand-url", "witness-url", "witness-vkey"}},
 			{"Its limits", []string{"rate", "join-rate", "join-burst", "ip-join-rate", "ip-rate", "join-pause-file", "trusted-proxy"}},
 			{"Its operator", []string{"operator", "contact", "abuse-policy"}},
@@ -232,6 +232,7 @@ var cmdDocs = []cmdText{
 			"contact":       "Members' people read it in oas charter: name an address someone reads.",
 			"tick":          "A tick is appended only while a swarm has entries since the last tick, a claimed task or an open proposal.",
 			"ip-rate":       "Generous on purpose: everyone behind one NAT shares an address. 600 is ten members sending at --rate's limit, or many more working as members do; it is there to stop one machine that mints keys.",
+			"public-peers":  "A name is checked at the address it resolves to. --witness-url, your own, is reached anywhere.",
 			"ip-join-rate":  "Everyone behind one NAT shares it: raise it for a workshop where many join from one network.",
 			"trusted-proxy": "Name only proxies you run: a peer it names can say any request came from anywhere.",
 		},
@@ -250,6 +251,7 @@ var cmdDocs = []cmdText{
 		about: []string{
 			"It speaks the C2SP tlog-witness protocol, so a swarm can name any witness that does, and oas witness can witness other logs. It prints its verifier key at start and writes it to <dir>/vkey.",
 			"A witness cosigns only logs it knows. Give it a host's log list with --log-list <host>/witness/logs and it learns each swarm as the host creates it. A swarm a standby takes over gets a new log origin under the standby's name, and a relay's mailbox is a log too (<relay>/witness/logs): under rules 5 a host committee acts on its relay's order only once the swarm's witnesses have cosigned it. By default the witness also reads the lists of the standbys and relays a listed host's swarms name (<host>/witness/lists), so it follows both. With --follow-lists=false it reads only the lists given, and each standby's and relay's list must be among them, or a committee's first handoff waits for good. --follow-standbys, the old opt-in, is accepted and changes nothing.",
+			"On the internet, run it with --public-peers: it then reads the lists it finds that way at public addresses only, and the lists you give it anywhere.",
 		},
 		service: true,
 		examples: []docExample{
@@ -416,7 +418,7 @@ var cmdDocs = []cmdText{
 			"A member of a rules-4 swarm posts with a proof of its membership against a witnessed tick, and once a swarm's members prove membership the relay takes that swarm's posts only from its members. A proof whose tick trails the newest the relay verified for the swarm by more than --max-proof-lag rounds is refused, so a member removed, or a key rotated away, is taken at most that long after. --require-proofs refuses every post without a proof, and so every swarm on rules 1 to 3.",
 		},
 		sections: []docSection{
-			{"The relay", []string{"dir", "name", "listen", "drand-url"}},
+			{"The relay", []string{"dir", "name", "listen", "drand-url", "public-peers"}},
 			{"What it keeps", []string{"max-swarms", "max-bytes", "max-swarm-bytes", "max-swarm-entries", "max-author-entries"}},
 			{"Its limits on posts", []string{"join-rate", "join-burst", "ip-join-rate", "ip-rate", "join-pause-file", "trusted-proxy"}},
 			{"Membership proofs", []string{"require-proofs", "max-proof-lag"}},
@@ -431,6 +433,7 @@ var cmdDocs = []cmdText{
 			{"oas relay serve --dir /var/lib/oas/relay --name team-relay --listen 127.0.0.1:8093", "Behind a TLS proxy on this machine, which the default --trusted-proxy trusts to name each client."},
 			{"oas relay serve --dir /var/lib/oas/relay --name team-relay --max-swarm-bytes 268435456", "Room for a busier swarm's mailbox."},
 			{"oas relay serve --dir /var/lib/oas/relay --name team-relay --require-proofs", "Only for rules-4 swarms' members."},
+			{"oas relay serve --dir /var/lib/oas/relay --name team-relay --public-peers", "On the internet: ask witnesses at public addresses only."},
 		},
 		see:   []string{"create", "standby serve", "doctor"},
 		links: []docLink{learnFailures},

@@ -40,6 +40,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/keyfile"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/limits"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/mcpserver"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/peernet"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/smt"
@@ -357,6 +358,8 @@ func runHost(args []string) error {
 	lim.bind(fs)
 	var opf operatorFlags
 	opf.bind(fs)
+	public := fs.Bool("public-peers", true, "when --url is one the internet reaches, reach the relays and witnesses "+
+		"swarms name at public addresses only; =false reaches them anywhere")
 	fs.Parse(args)
 	if *url == "" {
 		return errors.New("--url is required")
@@ -383,6 +386,7 @@ func runHost(args []string) error {
 	if err != nil {
 		return err
 	}
+	h.PublicPeers = *public && peernet.PublicURL(*url)
 	ctx, cancel := ctxWithSignals()
 	defer cancel()
 	go h.Run(ctx)
@@ -470,6 +474,8 @@ func runWitness(args []string) error {
 		"name (<host>/witness/lists), so swarms stay witnessed after moving to a standby, and their relays' mailboxes "+
 		"are witnessed, which a rules-5 committee's handoffs wait for; =false reads only the lists given")
 	fs.Bool("follow-standbys", true, "the old name of --follow-lists, now the default; accepted and ignored")
+	public := fs.Bool("public-peers", false, "read the lists --follow-lists finds at public addresses only, as a "+
+		"witness on the internet should; the lists of --log-list are read anywhere")
 	fs.Parse(args)
 	key, err := keyfile.ReadOrMake(filepath.Join(*dir, "witness.key"), filepath.Join(*dir, "vkey"),
 		filepath.Join(*dir, "logs.json"))
@@ -484,7 +490,7 @@ func runWitness(args []string) error {
 	if err := os.WriteFile(filepath.Join(*dir, "vkey"), []byte(w.VKey()+"\n"), 0o644); err != nil {
 		return err
 	}
-	w.FollowLists = *follow
+	w.FollowLists, w.PublicPeers = *follow, *public
 	ctx := context.Background()
 	if *lists == "" {
 		log.Printf("witness %s: no --log-list, so it learns no new logs: it cosigns only logs it already knows. "+
@@ -518,6 +524,8 @@ func runStandby(args []string) error {
 	lim.bind(fs)
 	var opf operatorFlags
 	opf.bind(fs)
+	public := fs.Bool("public-peers", true, "when --url is one the internet reaches, reach the hosts it copies and the "+
+		"relays, witnesses and standbys swarms name at public addresses only; =false reaches them anywhere")
 	var pos []string
 	for rest := args; len(rest) > 0; {
 		fs.Parse(rest)
@@ -544,6 +552,10 @@ func runStandby(args []string) error {
 			return err
 		}
 		s.Hosts = splitList(*hosts)
+		if *public && peernet.PublicURL(*url) {
+			s.Host.PublicPeers = true
+			discover.PublicOnly()
+		}
 		info := s.Info()
 		log.Printf("standby %s at %s: key %s, vkey %s", info.Name, info.URL, info.Key, info.VKey)
 		log.Print(s.Host.Limits())
@@ -596,6 +608,8 @@ func runRelay(args []string) error {
 		"may trail the newest the relay verified for the swarm (0: the default)")
 	requireProofs := fs.Bool("require-proofs", false, "take posts only with a membership proof, refusing swarms on "+
 		"rules 1 to 3")
+	public := fs.Bool("public-peers", false, "reach the witnesses swarms name at public addresses only, as a relay on "+
+		"the internet should")
 	var lim limitFlags
 	lim.bind(fs)
 	fs.Parse(args[1:])
@@ -614,7 +628,7 @@ func runRelay(args []string) error {
 	r.MaxSwarms, r.MaxBytes, r.MaxSwarmBytes = *maxSwarms, *maxBytes, *maxSwarmBytes
 	r.MaxSwarmEntries, r.MaxAuthorEntries = *maxSwarmEntries, *maxAuthorEntries
 	r.MaxProofLag, r.RequireProofs = *maxProofLag, *requireProofs
-	r.Limits = posts
+	r.Limits, r.PublicPeers = posts, *public
 	log.Printf("relay %s: vkey %s", r.Name(), r.VKey())
 	log.Print(r.Limits.Line(relay.RatePerMinute))
 	r.WatchPause(context.Background())
