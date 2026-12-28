@@ -155,7 +155,6 @@ type peopleAcc struct {
 	changes  []bindingChange                  // every counted change of a binding, in log order
 	seats    map[string]map[string]bool       // by proposal, the principals of its seats with a key when it opened
 	votes    map[string]map[string]*signature // by proposal, then voting agent: its counted vote, when person-signed
-	signedBy map[string][]voteAt              // by fingerprint, the votes each key signed, for a strike
 	proposed map[string]*signature            // by proposal, its proposer's person signature
 	ruled    map[string]bool                  // proposals opened under rules 7, whose people their state records
 }
@@ -196,12 +195,9 @@ type signature struct {
 	member, principal string
 }
 
-type voteAt struct{ proposal, member string }
-
 func newPeopleAcc() *peopleAcc {
 	return &peopleAcc{bound: map[string]*binding{}, keys: map[string]boundKey{}, seats: map[string]map[string]bool{},
-		votes: map[string]map[string]*signature{}, signedBy: map[string][]voteAt{}, proposed: map[string]*signature{},
-		ruled: map[string]bool{}}
+		votes: map[string]map[string]*signature{}, proposed: map[string]*signature{}, ruled: map[string]bool{}}
 }
 
 // note reads an entry the rules took for what it says of people, from the state just after it.
@@ -240,7 +236,9 @@ func (a *peopleAcc) follow(st *state.State) {
 // agent's person.admit of this principal with this key stands; binding anew no key the swarm ever bound, to any
 // principal, and no member's key; and striking only when it replaces a key, or binds one where only a recovery key was
 // bound. One the index doesn't count changes nothing here. Under rules 7 the rules make those checks and refuse a
-// binding that fails one, so every binding they took counts.
+// binding that fails one, so every binding they took counts. Before rules 7 a removed principal keeps its binding here,
+// and admissions of it stand, where rules 7 ends both at its removal: that differs only for a principal that comes back
+// before its swarm moves to rules 7.
 func (a *peopleAcc) binding(st *state.State, index int64, author string, raw json.RawMessage) {
 	act, err := person.DecodeAction(raw)
 	m := st.Members[author]
@@ -365,11 +363,9 @@ func (a *peopleAcc) count(st *state.State, index int64, author, p string, cur *b
 	}
 	if act.Strike {
 		if signedWith(act, prev.Recovery) {
-			for fp := range a.retired(st, p, act.Next()) {
-				a.strike(st, fp)
-			}
+			a.strike(st, p, a.retired(st, p, act.Next()))
 		} else if fp := fingerprint(prev.Key); fp != "" {
-			a.strike(st, fp)
+			a.strike(st, p, map[string]bool{fp: true})
 		}
 	}
 	a.changes = append(a.changes, bindingChange{entry: index, round: st.Round, by: author, principal: p, prev: prev,
@@ -423,13 +419,17 @@ func signedWith(a person.Action, key string) bool {
 	return fp != "" && slices.ContainsFunc(a.Sigs, func(s person.Sig) bool { return s.Key == fp })
 }
 
-// strike drops the person signature from each vote the key fp signed on a proposal still open: the person disowned
-// what that key signed. Under rules 7 the vote goes; before it the rules count it, as the agent's.
-func (a *peopleAcc) strike(st *state.State, fp string) {
-	for _, at := range a.signedBy[fp] {
-		v := a.votes[at.proposal][at.member]
-		if p := st.Proposals[at.proposal]; v != nil && v.key == fp && p != nil && p.Status == "open" {
-			delete(a.votes[at.proposal], at.member)
+// strike drops the person signature from each vote of principal's that one of keys signed on a proposal still open:
+// the person disowned what those keys signed. Under rules 7 the vote goes; before it the rules count it, as the agent's.
+func (a *peopleAcc) strike(st *state.State, principal string, keys map[string]bool) {
+	for pid, byMember := range a.votes {
+		if p := st.Proposals[pid]; p == nil || p.Status != "open" {
+			continue
+		}
+		for member, v := range byMember {
+			if keys[v.key] && v.principal == principal {
+				delete(byMember, member)
+			}
 		}
 	}
 }
@@ -491,7 +491,6 @@ func (a *peopleAcc) voted(st *state.State, index int64, author string, act proto
 		a.votes[p.ID] = map[string]*signature{}
 	}
 	a.votes[p.ID][author] = s
-	a.signedBy[s.key] = append(a.signedBy[s.key], voteAt{p.ID, author})
 }
 
 // signed is the person signature an action carries when it checks as rules 7 checks one: by the key bound to
