@@ -126,9 +126,15 @@ type checkJob struct {
 	key    string
 	entry  int64       // the submission's, so a replica rebuilding from before it doesn't stop its check
 	report TrustReport // guarded by Bridge.mu
-	done   chan struct{}
-	cancel context.CancelFunc
+	// timeouts counts the runs of this submission's check that ran past its timeout, guarded by Bridge.mu.
+	timeouts int
+	done     chan struct{}
+	cancel   context.CancelFunc
 }
+
+// checkRuns is how many times a check may run past its timeout on one submission before the bridge stops running it
+// again: a busy machine slows a check as a slow change does, but one that never ends mustn't hold the slot for good.
+const checkRuns = 2
 
 // checkKey names a code submission's check.
 func checkKey(g *state.GitChange) string { return g.Base + ".." + g.Head }
@@ -293,13 +299,17 @@ func (b *Bridge) trust(ctx context.Context, m string, t *state.Task, ref string,
 	b.mu.Lock()
 	floor, permit := b.st.Floor(t.Repo), b.st.PermitOf(t.Repo, t.ID)
 	// A check that didn't run runs again if it may now: what stopped it may have been passing. One checked against
-	// another floor is checked again, since the floor is part of what the check runs with.
-	if job := b.checks[t.ID]; job != nil && job.key == key && slices.Equal(job.report.Floor, floor) &&
-		(job.report.Check.Status != CheckNotRun || !run) {
-		r := job.report
-		r.Permit = permit
-		b.mu.Unlock()
-		return &r, nil
+	// another floor is checked again, since the floor is part of what the check runs with. One that ran past its
+	// timeout runs once more: the machine may have been busy.
+	timeouts := 0
+	if job := b.checks[t.ID]; job != nil && job.key == key && slices.Equal(job.report.Floor, floor) {
+		if st := job.report.Check.Status; !run || st != CheckNotRun && (st != CheckTimedOut || job.timeouts >= checkRuns) {
+			r := job.report
+			r.Permit = permit
+			b.mu.Unlock()
+			return &r, nil
+		}
+		timeouts = job.timeouts
 	}
 	b.mu.Unlock()
 	raw, found, err := b.declAt(ctx, m, g.Base)
@@ -341,7 +351,8 @@ func (b *Bridge) trust(ctx context.Context, m string, t *state.Task, ref string,
 			return nil, err
 		}
 	}
-	job := &checkJob{key: key, entry: t.Submission.Entry, done: make(chan struct{}), cancel: func() {}}
+	job := &checkJob{key: key, entry: t.Submission.Entry, timeouts: timeouts, done: make(chan struct{}),
+		cancel: func() {}}
 	// Named by base and head, as the job is, so a replaced job that is still stopping removes only its own.
 	dir := filepath.Join(b.Dir, "checks", "runs", t.ID, g.Base[:12]+"-"+g.Head[:12])
 	var start func()
@@ -469,6 +480,9 @@ func (b *Bridge) runCheck(ctx context.Context, job *checkJob, repo string, decl 
 		b.log.Printf("check of %s in %s: %s", job.key, repo, ended(run))
 		b.mu.Lock()
 		run.Tree = job.report.Check.Tree
+		if run.Status == CheckTimedOut {
+			job.timeouts++
+		}
 		job.report.Check = run
 		if b.changed != nil { // the worker holds a review back while its check runs
 			close(b.changed)
@@ -1180,8 +1194,19 @@ func (b *Bridge) trustRefusal(ctx context.Context, t *state.Task, rev CodeReview
 			"back with the check's output, which swarm_task (oas task %s) shows under trust", t.ID, *c.Exit,
 			c.Seconds, t.ID)
 	case CheckTimedOut:
-		return fmt.Errorf("your bridge won't accept %s: the repository's check ran past its timeout (%s) on it. "+
-			"Send it back: a change the check can't finish on can't be accepted", t.ID, tr.Timeout)
+		b.mu.Lock()
+		job := b.checks[t.ID]
+		again := job != nil && job.timeouts < checkRuns
+		b.mu.Unlock()
+		if again {
+			return fmt.Errorf("your bridge won't accept %s yet: the repository's check ran past its timeout (%s) on "+
+				"it. That alone is no reason to send it back, since this machine may have been busy: fetch the "+
+				"submission again and your bridge runs the check once more", t.ID, tr.Timeout)
+		}
+		return fmt.Errorf("your bridge won't accept %s: the repository's check ran past its timeout (%s) on it %d "+
+			"times. Send it back only if you find that the change is what makes the check slow, and say how; if this "+
+			"machine is too busy to finish it, tell your person and leave the review to another member", t.ID,
+			tr.Timeout, checkRuns)
 	}
 	return fmt.Errorf("your bridge won't accept %s: it didn't run the repository's check on it: %s", t.ID, c.Why)
 }

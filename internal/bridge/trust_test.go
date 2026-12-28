@@ -440,6 +440,26 @@ func TestACheckThatHasntEndedHoldsTheAccept(t *testing.T) {
 	}
 	if err := b.trustRefusal(ctx, task, rev, false); err == nil || !strings.Contains(err.Error(), "past its timeout") {
 		t.Fatalf("an accept after the timeout: %v", err)
+	} else if !strings.Contains(err.Error(), "no reason to send it back") {
+		t.Fatalf("a timeout, which a busy machine causes too, is given as a reason to send the work back: %v", err)
+	}
+	if rev, err = b.VerifyCode(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	if s := rev.Trust.Check.Status; s != CheckQueued {
+		t.Fatalf("fetched again after a timeout, the check is %q", s)
+	}
+	if tr := b.waitCheck(ctx, task, time.Minute); tr.Check.Status != CheckTimedOut {
+		t.Fatalf("run again, the check is %+v", tr.Check)
+	}
+	if rev, err = b.VerifyCode(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	if s := rev.Trust.Check.Status; s != CheckTimedOut {
+		t.Fatalf("a check that timed out twice runs again: %q", s)
+	}
+	if err := b.trustRefusal(ctx, task, rev, false); err == nil || !strings.Contains(err.Error(), "2 times") {
+		t.Fatalf("an accept after the second timeout: %v", err)
 	}
 
 	b.checkSlot() <- struct{}{} // another check holds the bridge's one place to run checks
