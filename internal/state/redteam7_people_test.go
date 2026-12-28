@@ -36,7 +36,8 @@ func (c *vctx) boundWorld(n int, mutate ...func(*Genesis)) *pw {
 
 // A thief of an admitter's key, with no agent of the admitter's principal, admits a key it made for its own principal.
 // "A stolen person key can't be used without an agent of its principal" (constitutional.md, "A signature every replica
-// verifies"; Threats, "The person key is stolen").
+// verifies"; Threats, "The person key is stolen"). An agent of the admitter's logs a person.admit for an admission that
+// counts, so the thief sends only the bindings.
 func TestRedTeam7PeopleStolenKeyNeedsAnAgentOfItsPrincipal(t *testing.T) {
 	redTeam7People(t, func(c *vctx) {
 		w := c.peopleWorld("all", 4)
@@ -46,7 +47,7 @@ func TestRedTeam7PeopleStolenKeyNeedsAnAgentOfItsPrincipal(t *testing.T) {
 		// m02 and m03 are the thief's own voters; no agent of m00's principal sends anything
 		var admitted []string
 		for _, id := range []string{"m02", "m03"} {
-			if err := w.admit(w.by[id], rtKey("minted "+id), w.by["m00"], stolen); err == nil {
+			if err := w.bindAdmitted(w.by[id], rtKey("minted "+id), w.by["m00"], stolen); err == nil {
 				admitted = append(admitted, id)
 			}
 		}
@@ -137,8 +138,10 @@ func TestRedTeam7PeopleRecoveryStrikesAKeyThatRemovedItself(t *testing.T) {
 }
 
 // A host withholds every entry of three of five people for longer than the people rule's dormancy, then logs all they
-// send, their no votes too. "It can help one pass only by hiding a vote that replaced its person's earlier yes."
-func TestRedTeam7PeopleHostCantPassAChangeByMakingPeopleDormant(t *testing.T) {
+// send, their no votes too. Documented as a residual (constitutional.md, "Threats"; capture.md): a dormant seat's no
+// counts as its silence, since counting it would let whoever withholds that no pass a change (formal/people's
+// WithholdingOnlyBlocks), so a host that silences people for 14 days takes them out of N. The answer is to leave it.
+func TestRedTeam7PeopleHostSilencingPeopleFor14DaysTakesThemOutOfN(t *testing.T) {
 	run := func(c *vctx, withheld bool) string {
 		w := c.boundWorld(4)
 		faction, honest := []*actor{w.founder, w.by["m00"]}, w.actors("m01", "m02", "m03")
@@ -160,8 +163,9 @@ func TestRedTeam7PeopleHostCantPassAChangeByMakingPeopleDormant(t *testing.T) {
 		if s := run(c, false); s != "rejected" {
 			c.t.Fatalf("two yes and three no with every post logged: %s", s)
 		}
-		if s := run(c, true); s != "rejected" {
-			c.t.Fatalf("the same change and votes, the honest people's posts withheld for 15 days before it opened: %s", s)
+		if s := run(c, true); s != "applied" {
+			c.t.Fatalf("the same change and votes, the honest people's posts withheld for 15 days before it opened: %s, "+
+				"where the docs say it passes", s)
 		}
 	})
 }
@@ -204,50 +208,44 @@ func TestRedTeam7PeopleUnbindDoesntLowerTheCaptureLine(t *testing.T) {
 	}
 }
 
-// constitutional.md, "Seats": the electorate is "less the subject's principal for juror.seat (and the replaced
-// juror's, with replaces), juror.unseat and person.unbind".
-func TestRedTeam7PeopleJurorHasNoSeatOnItsOwnSeating(t *testing.T) {
+// constitutional.md, "Seats": a juror's own person, and the replaced juror's, has its seat on juror.seat and
+// juror.unseat like any other. Leaving it out would lower N by the person it is about.
+func TestRedTeam7PeopleJurorsPersonHasItsSeatOnItsOwnSeating(t *testing.T) {
 	redTeam7People(t, func(c *vctx) {
 		w := c.boundWorld(4)
 		w.passSigned("juror.seat", seatValue("m00", ""))
-		for _, tc := range []struct {
-			typ, value string
-			subjects   []string
-		}{
-			{"juror.seat", seatValue("m01", ""), []string{"m01"}},
-			{"juror.seat", seatValue("m02", "m00"), []string{"m00", "m02"}},
-			{"juror.unseat", `{"member":"m00"}`, []string{"m00"}},
-		} {
-			p := w.p(w.openSigned(w.founder, tc.typ, tc.value))
-			for _, s := range tc.subjects {
-				if slices.Contains(p.Electorate, s) {
-					c.t.Errorf("%s %s seats its subject %s: %v", tc.typ, tc.value, s, p.Electorate)
-				}
+		for _, ch := range [][2]string{{"juror.seat", seatValue("m01", "")}, {"juror.seat", seatValue("m02", "m00")},
+			{"juror.unseat", `{"member":"m00"}`}} {
+			p := w.p(w.openSigned(w.founder, ch[0], ch[1]))
+			if !slices.Equal(p.Electorate, []string{"founder", "m00", "m01", "m02", "m03"}) || p.SubjectSeat {
+				c.t.Errorf("%s %s: %+v", ch[0], ch[1], p)
 			}
 		}
 	})
 }
 
-// The same, as it decides: of four people the three others are the seats of a juror's unseating, and two of them pass
-// it whatever the juror's own person says.
-func TestRedTeam7PeopleJurorCantVoteAgainstItsUnseating(t *testing.T) {
+// The same, as it decides, documented there too: of four people a juror's unseating needs three yes, and the juror's
+// own person may vote no; two don't pass it, and the three others do.
+func TestRedTeam7PeopleJurorsPersonVotesOnItsUnseating(t *testing.T) {
 	redTeam7People(t, func(c *vctx) {
-		w := c.boundWorld(3)
-		w.passSigned("juror.seat", seatValue("m00", ""))
-		pid := w.openSigned(w.founder, "juror.unseat", `{"member":"m00"}`)
-		w.castSigned(pid, "yes", w.founder, w.by["m01"])
-		if err := w.voteSigned(w.by["m00"], pid, "no"); err == nil {
-			c.t.Error("the juror's own person votes on its unseating")
+		for yes, status := range map[int]string{2: "rejected", 3: "applied"} {
+			w := c.boundWorld(3)
+			w.passSigned("juror.seat", seatValue("m00", ""))
+			pid := w.openSigned(w.founder, "juror.unseat", `{"member":"m00"}`)
+			w.castSigned(pid, "yes", w.actors("founder", "m01", "m02")[:yes]...)
+			w.castSigned(pid, "no", w.by["m00"])
+			w.tickTo(w.p(pid).MaxRound)
+			w.want(pid, status)
 		}
-		w.tickTo(w.p(pid).MaxRound)
-		w.want(pid, "applied")
 	})
 }
 
 // A person replaced a stolen key before rules 7 activated. After it, an agent of the principal that holds the old key
 // logs the first binding again, which still checks, and replaces its key with the thief's before the person's own
-// replacement is logged again. "No binding can be replayed to bring back a key that was retired."
-func TestRedTeam7PeopleKeyRetiredBeforeActivationStaysRetired(t *testing.T) {
+// replacement is logged again. Documented (constitutional.md, "Bootstrapping"): rules 6 never read a binding, so a key
+// replaced before activation isn't retired by it, and a person binds, or replaces a key it no longer trusts, after
+// activation. A key retired under rules 7 stays retired.
+func TestRedTeam7PeopleKeyRetiredBeforeActivationComesBack(t *testing.T) {
 	redTeam7People(t, func(c *vctx) {
 		w := &pw{c.world("all", 2, func(g *Genesis) { g.Rules = 6 }), map[string]persontest.Signer{}}
 		m0 := w.by["m00"]
@@ -266,12 +264,16 @@ func TestRedTeam7PeopleKeyRetiredBeforeActivationStaysRetired(t *testing.T) {
 		mustOK(c.t, w.support(w.founder, 7))
 		mustOK(c.t, w.support(m0, 7))
 		mustOK(c.t, w.apply(w.founder, root, ""))
-		_ = w.apply(m0, first, "")
-		_ = w.bind(m0, person.Action{Key: rtText(rtKey("thief"))}, "", true, rtKey("thief"), old)
-		err := w.apply(m0, second, "")
-		if b := w.st.People[pm]; b == nil || b.Key != rtText(now) {
-			c.t.Fatalf("the retired key bound the thief's: %+v; the person's own binding, logged again: %v", b, err)
+		mustOK(c.t, w.admission(w.founder, m0, old))
+		mustOK(c.t, w.apply(m0, first, ""))
+		mustOK(c.t, w.bind(m0, person.Action{Key: rtText(rtKey("thief"))}, "", true, rtKey("thief"), old))
+		mustFailWith(c.t, w.apply(m0, second, ""), "")
+		if b := w.st.People[pm]; b == nil || b.Key != rtText(rtKey("thief")) {
+			c.t.Fatalf("the key replaced before activation: %+v, where the docs say it counts again", b)
 		}
+		// under rules 7 the retired key never comes back
+		mustFailWith(c.t, w.bind(m0, person.Action{Key: rtText(old)}, "", true, old, rtKey("thief")),
+			"bound in this swarm before")
 	})
 }
 
@@ -541,7 +543,7 @@ func TestRedTeam7PeopleReadmissionGivesNoSeatBack(t *testing.T) {
 		unbind := w.openSigned(f, "person.unbind", w.principal(bad))
 		change := w.openSigned(f, "governance.set", gov("open-public", nil))
 		w.castSigned(change, "yes", bad)
-		w.castSigned(unbind, "yes", f, w.by["m00"], w.by["m01"])
+		w.castSigned(unbind, "yes", f, w.by["m00"], w.by["m01"], friend) // four of five, the subject silent
 		w.tickTo(w.p(unbind).MinRound)
 		w.want(unbind, "applied")
 		mustFailWith(c.t, w.admit(bad, rtKey("m03"), friend, rtKey("m02")), "a key is bound once")

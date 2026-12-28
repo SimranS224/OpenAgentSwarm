@@ -475,6 +475,12 @@ func (g *gen) randomBind(a *gActor) {
 			if b := g.st.People[q]; b != nil && b.Key != "" && g.chance(0.95) {
 				signers = append(signers, g.signerOf(b.Key))
 			}
+			if g.chance(0.95) {
+				g.randomAdmit(q, p, act.Key)
+			}
+			if g.chance(0.05) {
+				return // admitted, and not bound yet
+			}
 		}
 	} else {
 		next := prev
@@ -534,6 +540,26 @@ func (g *gen) randomBind(a *gActor) {
 		if act.Strike {
 			g.reached["binding: strike"] = true
 		}
+	}
+}
+
+// randomAdmit sends an admission of p with key by an agent of q's principal, mostly: at times by another's, or with a
+// key of p's no one binds.
+func (g *gen) randomAdmit(q, p, key string) {
+	var of []*gActor
+	for _, a := range g.members {
+		if m := g.st.Members[a.id]; m != nil && !m.Left && !m.Removed && (m.Principal == q || g.chance(0.02)) {
+			of = append(of, a)
+		}
+	}
+	if len(of) == 0 {
+		return
+	}
+	if g.chance(0.04) {
+		key = g.mint().Key.String()
+	}
+	if g.send(pick(g, of), map[string]any{"oas": person.KindAdmit, "principal": p, "key": key}, "") == nil {
+		g.reached["person.admit"] = true
 	}
 }
 

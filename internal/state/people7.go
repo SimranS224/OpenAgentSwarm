@@ -12,18 +12,24 @@ import (
 
 // Rules 7's people (docs/governance/constitutional.md, "The person key"): a principal binds a person key, and a
 // recovery key or none, with principal.person_key; the first binding is the founder's root or admitted by a person
-// already bound, and every key bound stays in person_keys so it is never bound again. person.unbind takes a binding
+// already bound, whose agent logs a person.admit of it too, and every key bound stays in person_keys so it is never bound again. person.unbind takes a binding
 // away by a constitutional proposal (constitutional7.go). The functions are named after formal/people/People.tla's
 // operators: bind is Bind (bindOK's checks, then bindDo), newKeys is New, first is First, seatable is Seatable and
 // unbind is Unbind.
 
 // Person is a principal's binding under rules 7: its person key and recovery key, each a key's text or empty, the
-// round the binding last changed, and the principal that admitted its first key ("" for the root).
+// round the binding last changed, the principal that admitted its first key ("" for the root), and the round of that
+// first key, which a change of binding keeps: the two name the binding an unbind takes away, whatever its keys are.
+// Admits is whom its agents admitted and hasn't bound yet, each principal with the key it is admitted with
+// (person.admit).
 type Person struct {
 	Key        string `json:"key,omitempty"`
 	Recovery   string `json:"recovery,omitempty"`
 	Round      uint64 `json:"round"`
 	AdmittedBy string `json:"admitted_by,omitempty"`
+	First      uint64 `json:"first,omitempty"`
+
+	Admits map[string]string `json:"admits,omitempty"`
 }
 
 // PersonKey is a key the swarm has bound, by its fingerprint: the principal it was bound to, the round it was bound,
@@ -90,11 +96,27 @@ func leavingKeys(prev, next person.Binding) []string { return newKeys(next, prev
 // vote on seats its voting agent. Tenure needs no check: rules 7 counts its 28,800 rounds to min_round, the opening
 // round plus the same 28,800, so every voter has it.
 func (s *State) seatable(q string) bool {
+	return s.votingSeat(q) != ""
+}
+
+// votingSeat is the agent that would sit for q in a constitutional proposal opened now, or "" when q isn't seatable.
+func (s *State) votingSeat(q string) string {
 	if b := s.People[q]; b == nil || b.Key == "" || !s.principalVotes(q) {
-		return false
+		return ""
 	}
-	agents, _, _ := s.seats("person.unbind", []string{q})
-	return len(agents) == 1
+	if agents, _, _ := s.seats("person.unbind", []string{q}); len(agents) == 1 {
+		return agents[0]
+	}
+	return ""
+}
+
+// subjectSeat says whether a person.unbind of subject opened now counts its seat: it is seatable and not dormant by
+// the people rule's dormancy. The seat votes nothing and stays in N, so an unbind needs the votes any other
+// constitutional change needs, and a group short of two-thirds of the people can't unbind its way to it (People.tla's
+// SubjectCounts).
+func (s *State) subjectSeat(subject string) bool {
+	a := s.votingSeat(subject)
+	return a != "" && !s.dormantFor(s.Members[a], peopleDormancy)
 }
 
 // seats7 is a constitutional proposal's electorate: every seatable principal's voting agent but the subject's, which
@@ -190,8 +212,9 @@ func (s *State) CanBind(agent string, a person.Action) error {
 
 // bindOK checks a binding mem sends for its principal: by an agent that isn't custodial; a first binding is the root
 // or admitted by a seatable principal other than its own, by that principal's bound key; the signatures the binding
-// table asks for, each over the statement (person.Check); a strike only where a key is replaced; and no key bound
-// anew that was ever bound in the swarm or is a member's key.
+// table asks for, each over the statement (person.Check); a strike only where a key is replaced, or bound where the
+// binding had only its recovery key; no key bound anew that was ever bound in the swarm or is a member's key; and, for
+// an admitted one, the admitter's person.admit of this principal with this key, standing now.
 func (s *State) bindOK(mem *Member, a person.Action) error {
 	if mem.Custodial {
 		return errors.New("a custodial agent sends no binding: its principal's person key is a person's")
@@ -210,36 +233,150 @@ func (s *State) bindOK(mem *Member, a person.Action) error {
 			if b := s.People[a.AdmittedBy]; b != nil {
 				admitter = b.Key
 			}
-			if admitter != "" && !s.seatable(a.AdmittedBy) {
-				return fmt.Errorf("%s would hold no seat in a constitutional proposal opened now, so it admits no one",
-					a.AdmittedBy)
+			if admitter != "" {
+				if err := s.admitterOK(a.AdmittedBy); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	if err := person.Check(s.SwarmID, p, prev, a, admitter); err != nil {
 		return err
 	}
-	if a.Strike && (prev.Key == "" || a.Key == prev.Key) {
+	if a.Strike && (prev.Empty() || a.Key == prev.Key) {
 		return errors.New("strike drops the votes a replaced key signed, and this binding replaces no key")
 	}
 	for _, text := range newKeys(prev, a.Next()) {
-		k, err := person.ParseKey(text)
-		if err != nil {
+		if err := s.bindable(text); err != nil {
 			return err
 		}
-		if s.PersonKeys[k.Fingerprint()] != nil {
-			return fmt.Errorf("%s was bound in this swarm before; a key is bound once", k.Fingerprint())
-		}
-		if s.memberKey(k.Pub) {
-			return fmt.Errorf("%s is a member's key; a key is never both a person's and a member's", k.Fingerprint())
-		}
+	}
+	if a.AdmittedBy != "" && s.People[a.AdmittedBy].Admits[p] != a.Key {
+		return fmt.Errorf("no current admission of %s with this key by an agent of %s: a first binding needs its "+
+			"admitter's person.admit beside its person's signature", p, a.AdmittedBy)
 	}
 	return nil
 }
 
+// bindable says why the swarm couldn't bind the key text anew, or nil: it was bound before, or is a member's key.
+func (s *State) bindable(text string) error {
+	k, err := person.ParseKey(text)
+	switch {
+	case err != nil:
+		return err
+	case s.PersonKeys[k.Fingerprint()] != nil:
+		return fmt.Errorf("%s was bound in this swarm before; a key is bound once", k.Fingerprint())
+	case s.memberKey(k.Pub):
+		return fmt.Errorf("%s is a member's key; a key is never both a person's and a member's", k.Fingerprint())
+	}
+	return nil
+}
+
+// admitterOK says why q, a principal with a person key bound, admits no one now, or nil: it would hold no seat in a
+// constitutional proposal opened now, or a case holds it.
+func (s *State) admitterOK(q string) error {
+	if !s.seatable(q) {
+		return fmt.Errorf("%s would hold no seat in a constitutional proposal opened now, so it admits no one", q)
+	}
+	if h := s.Holds[q]; h != nil {
+		return fmt.Errorf("%s is held by case %s since round %d, so it admits no one until the case closes", q, h.Case,
+			h.Round)
+	}
+	return nil
+}
+
+// admit applies a person.admit entry under rules 7 (People.tla's Admit): an agent of the admitting principal names the
+// principal it admits and the key of its first binding, which that binding needs beside the admitting person's
+// signature, so neither a stolen person key nor an agent alone admits anyone. It returns the principal admitted.
+func (s *State) admit(mem *Member, act proto.Action) (string, error) {
+	var a struct {
+		Principal string `json:"principal"`
+		Key       string `json:"key"`
+	}
+	if err := s.read(act, &a); err != nil {
+		return "", err
+	}
+	if err := s.admitOK(mem, a.Principal, a.Key); err != nil {
+		return a.Principal, err
+	}
+	people := maps.Clone(s.People)
+	b := *people[mem.Principal]
+	b.Admits = maps.Clone(b.Admits)
+	if b.Admits == nil {
+		b.Admits = map[string]string{}
+	}
+	b.Admits[a.Principal] = a.Key
+	people[mem.Principal] = &b
+	s.People = people
+	return a.Principal, nil
+}
+
+// CanAdmit says why the state wouldn't apply a person.admit of principal with key that agent sends now, or nil: what a
+// bridge asks before it logs one.
+func (s *State) CanAdmit(agent, principal, key string) error {
+	if s.RulesIn() < 7 {
+		return fmt.Errorf("rules %d keeps person.admit unread; rules 7 reads it", s.RulesIn())
+	}
+	mem := s.Members[agent]
+	if mem == nil || mem.Left || mem.Removed {
+		return fmt.Errorf("%s isn't a current member", agent)
+	}
+	return s.admitOK(mem, principal, key)
+}
+
+// admitOK checks a person.admit mem sends: by an agent that isn't custodial, whose principal may admit (admitterOK); of
+// another principal, a current member's, with no binding; with a key the swarm could bind; and not one it holds
+// already. An admission of the same principal with another key replaces the one before.
+func (s *State) admitOK(mem *Member, principal, key string) error {
+	q := mem.Principal
+	b := s.People[q]
+	switch {
+	case mem.Custodial:
+		return errors.New("a custodial agent admits no one: an admission is by an agent of the admitting person")
+	case b == nil || b.Key == "":
+		return fmt.Errorf("the admitting principal %s has no person key bound", q)
+	case principal == q:
+		return errors.New("a principal doesn't admit itself")
+	}
+	if err := s.admitterOK(q); err != nil {
+		return err
+	}
+	current := false
+	for _, m := range s.Members { // a set: the order doesn't matter
+		current = current || m.Principal == principal && !m.Left && !m.Removed
+	}
+	switch {
+	case !current:
+		return fmt.Errorf("%q isn't a current member's principal", principal)
+	case s.People[principal] != nil:
+		return fmt.Errorf("%s has a binding, so no admission is due", principal)
+	case b.Admits[principal] == key && key != "":
+		return fmt.Errorf("%s admits %s with this key already", q, principal)
+	}
+	return s.bindable(key)
+}
+
+// dropAdmits takes every admission of p out of people, a copy the caller owns: p is bound, or was removed.
+func dropAdmits(people map[string]*Person, p string) {
+	for q, b := range people { // a set: the order doesn't matter
+		if _, ok := b.Admits[p]; !ok {
+			continue
+		}
+		c := *b
+		if c.Admits = maps.Clone(b.Admits); len(c.Admits) == 1 {
+			c.Admits = nil
+		} else {
+			delete(c.Admits, p)
+		}
+		people[q] = &c
+	}
+}
+
 // bindDo applies a binding bindOK passed: the keys it replaces are retired, the keys it binds anew enter person_keys,
-// and the binding is set, keeping who admitted its first key, or goes when the entry leaves it empty. With strike, the
-// replaced key's votes go (strikeSigned). The maps are copied, never changed in place, so the undo log's copy of the
+// and the binding is set, keeping who admitted its first key and when, or goes when the entry leaves it empty. With
+// strike, the replaced key's votes go; when the recovery key signs it, those of every key the principal retired go, so
+// a thief that replaced or removed the key it stole keeps none (strikeSigned); and the principal's admissions not bound
+// yet end. The maps are copied, never changed in place, so the undo log's copy of the
 // state's fields keeps the old ones.
 func (s *State) bindDo(p string, a person.Action) {
 	prev, next := s.binding(p), a.Next()
@@ -258,16 +395,50 @@ func (s *State) bindDo(p string, a person.Action) {
 	if next.Empty() {
 		delete(people, p)
 	} else {
-		admittedBy := a.AdmittedBy
+		b := &Person{Key: next.Key, Recovery: next.Recovery, Round: s.Round, AdmittedBy: a.AdmittedBy, First: s.Round}
 		if old := people[p]; old != nil {
-			admittedBy = old.AdmittedBy
+			b.AdmittedBy, b.First = old.AdmittedBy, old.First
+			if !a.Strike { // a strike says the key was stolen, and what its thief's agent admitted with it goes
+				b.Admits = old.Admits
+			}
 		}
-		people[p] = &Person{Key: next.Key, Recovery: next.Recovery, Round: s.Round, AdmittedBy: admittedBy}
+		people[p] = b
+		dropAdmits(people, p)
 	}
 	s.People, s.PersonKeys = people, keys
 	if a.Strike {
-		s.strikeSigned(p, prev.Key)
+		if signedByKey(a, prev.Recovery) {
+			s.strikeSigned(p, s.retiredKeys(p))
+		} else {
+			s.strikeSigned(p, fingerprintSet(prev.Key))
+		}
 	}
+}
+
+// signedByKey says whether a carries a signature by key, a key text or "".
+func signedByKey(a person.Action, key string) bool {
+	k, err := person.ParseKey(key)
+	return err == nil && slices.ContainsFunc(a.Sigs, func(sig person.Sig) bool { return sig.Key == k.Fingerprint() })
+}
+
+// fingerprintSet is the set of key's fingerprint, key being a bound key's text.
+func fingerprintSet(key string) map[string]bool {
+	k, err := person.ParseKey(key)
+	if err != nil {
+		return nil
+	}
+	return map[string]bool{k.Fingerprint(): true}
+}
+
+// retiredKeys are the fingerprints of every key p had bound and has no more.
+func (s *State) retiredKeys(p string) map[string]bool {
+	out := map[string]bool{}
+	for fp, k := range s.PersonKeys { // a set: the order doesn't matter
+		if k.Principal == p && k.Retired != nil {
+			out[fp] = true
+		}
+	}
+	return out
 }
 
 // retire marks each of texts retired at round in keys, a copy the caller owns.
@@ -287,23 +458,26 @@ func retire(keys map[string]*PersonKey, texts []string, round uint64) {
 	}
 }
 
-// endBinding takes a principal's binding away, retiring its keys: at its removal, and when person.unbind applies.
+// endBinding takes a principal's binding away, retiring its keys, and the admissions it made and those of it: at its
+// removal, and when person.unbind applies.
 func (s *State) endBinding(p string) {
+	people, keys := maps.Clone(s.People), maps.Clone(s.PersonKeys)
+	dropAdmits(people, p)
 	if s.People[p] == nil {
+		s.People = people
 		return
 	}
 	prev := s.binding(p)
-	people, keys := maps.Clone(s.People), maps.Clone(s.PersonKeys)
 	delete(people, p)
 	retire(keys, leavingKeys(prev, person.Binding{}), s.Round)
 	s.People, s.PersonKeys = people, keys
 }
 
-// checkUnbind checks a person.unbind proposal's value: a principal with a person key bound, which is its subject. The
-// people rule decides it, over seats7's electorate.
+// checkUnbind checks a person.unbind proposal's value: a principal with a binding, a recovery key alone included, which
+// is its subject. The people rule decides it, over seats7's electorate and the subject's silent seat (subjectSeat).
 func (s *State) checkUnbind(value string) (rule, window, subject string, err error) {
-	if b := s.People[value]; b == nil || b.Key == "" {
-		return "", "", "", fmt.Errorf("%q has no person key bound", value)
+	if s.People[value] == nil {
+		return "", "", "", fmt.Errorf("%q has no person key bound, nor a recovery key", value)
 	}
 	return rulePeople, "person.unbind", value, nil
 }
@@ -321,20 +495,22 @@ func (s *State) canOpen7(mem *Member, reconfirms string) error {
 	return nil
 }
 
-// personLeaf is the person/<principal> leaf a person.unbind changes: the key bound to the principal, "" for none.
-func (s *State) personLeaf(p string) string {
-	if b := s.People[p]; b != nil {
-		return b.Key
+// personLeaf is the person/<principal> leaf a person.unbind changes: the principal's binding, named by who admitted it
+// and the round of its first key, or nil for none. The keys aren't in it, so a change of key while an unbind is open
+// doesn't end the unbind; a binding emptied, or one admitted anew, does.
+func (s *State) personLeaf(p string) any {
+	b := s.People[p]
+	if b == nil {
+		return nil
 	}
-	return ""
+	return map[string]any{"admitted_by": b.AdmittedBy, "first": b.First}
 }
 
-// unbind applies a passed person.unbind (People.tla's Unbind): the binding goes and its keys are retired, the key's
-// votes are struck, and the principal's seat leaves every open constitutional proposal.
+// unbind applies a passed person.unbind (People.tla's Unbind): the binding goes and its keys are retired, the votes any
+// of the principal's keys signed are struck, and its seat leaves every open constitutional proposal.
 func (s *State) unbind(q string) {
-	key := s.People[q].Key
 	s.endBinding(q)
-	s.strikeSigned(q, key)
+	s.strikeSigned(q, s.retiredKeys(q))
 	var agents []string
 	for _, id := range slices.Sorted(maps.Keys(s.Members)) {
 		if s.Members[id].Principal == q {

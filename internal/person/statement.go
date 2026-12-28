@@ -14,6 +14,10 @@ const (
 	KindVote     = "vote.cast"
 )
 
+// KindAdmit is the entry an agent of an admitting principal sends beside its person's signature on the binding it
+// admits, {"principal", "key"}: no person signs it, so a person key alone admits no one.
+const KindAdmit = "person.admit"
+
 // statementLine starts every statement, keeping it apart from what member keys sign (oas-key-rotate, oas-principal,
 // oas-join).
 const statementLine = "oas-person\n"

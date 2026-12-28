@@ -1205,6 +1205,7 @@ func (s *State) propose4(index int64, id string, mem *Member, typ, value, ration
 		p.MinRound, p.MaxRound = satAdd(s.Round, w.Min), satAdd(s.Round, w.Max)
 		if s.constitutionalType(typ) {
 			p.Electorate, p.Dormant, p.Third = s.seats7(typ, subject)
+			p.SubjectSeat = s.subjectSeat(subject)
 		} else {
 			p.Electorate, p.Dormant, p.Third = s.electorate4(seatType(typ, rule), subject, p.MinRound)
 		}
