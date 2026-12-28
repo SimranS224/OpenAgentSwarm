@@ -3123,8 +3123,9 @@ floor](#what-bridges-do-with-the-checker-floor)). The rules hold the permits tha
 `repo` is a repository (`no repository "<repo>"`), `task` a task (`no task "<task>"`) whose `repo` is that repository
 (`task <id> isn't a code task of <repo>, so it changes none of its paths`), not accepted (`task <id> is accepted: a
 permit is for a task's next accept`), and holding no permit (`task <id> holds a permit already (<proposal>)`). Rules 1
-to 6 refuse it as an unknown type. Its precondition leaf is `permit/<task>`, the proposal whose permit the task holds,
-or null, so a permit given or used meanwhile conflicts it. Applied, it checks its value again, conflicting with the
+to 6 refuse it as an unknown type. Its precondition leaf is `permit/<task>`, the ids of the `checker.permit`s applied
+for the task, sorted, or null for none, so another permit given since it opened conflicts it, whether the task still
+holds that one or an accept used it up: both were votes on the one next accept. Applied, it checks its value again, conflicting with the
 refusal as its result when the state has moved, and appends `{"task", "proposal"}` to the repository's `permits`,
 omitted while empty.
 

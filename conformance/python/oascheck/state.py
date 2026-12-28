@@ -3470,9 +3470,8 @@ class State:
         if kind == "juror":
             return rest in self.jurors
         if kind == "permit":
-            t = self.tasks.get(rest)
-            p = self.permit_of(self.repos.get(t["repo"]) if t is not None and t["repo"] else None, rest)
-            return None if p is None else p["proposal"]
+            return sorted(p["id"] for p in self.proposals.values() if p["type"] == "checker.permit" and
+                          p["status"] == "applied" and read_value(p["value"], CHECKER_PERMIT)["task"] == rest) or None
         return None
 
     def leaf_hash(self, key):

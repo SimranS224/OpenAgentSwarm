@@ -729,7 +729,9 @@ so:
 
 - *The value and its refusals.* `checker.permit`'s value is exactly `{"repo", "task"}`, decided by the people alone as
   `juror.seat` is. It is refused, at opening and again as it applies, when the repository or the task doesn't exist,
-  when the task isn't one of that repository's code tasks, when it is accepted, and when it holds a permit already. A
+  when the task isn't one of that repository's code tasks, when it is accepted, and when it holds a permit already. As
+  it applies it also conflicts when another permit for the task applied since it opened, though an accept used that one
+  up: two votes open on one accept give one permit, not a second for whatever comes after a retraction. A
   repository with no floor may still be given one; it then lets nothing more than a person's accept already does.
 - *What a step records.* The task's next accepted step takes the permit off `permits` and names its `checker.permit` in
   the step's `permit`, so a bridge rebuilding past it tells a change the people let from one no one let. An accept on a
