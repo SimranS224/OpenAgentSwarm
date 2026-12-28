@@ -322,6 +322,7 @@ type Bridge struct {
 	floorSteps        map[string]*FloorStep    // rules 7: steps that changed the checker floor with no permit (floor7.go)
 	checkOnce         sync.Once
 	checkRun          chan struct{}           // held by the check running (checkSlot)
+	machineChecks     *os.File                // the machine's check lock, held while a check runs (checklock.go)
 	firstSeen         map[string]time.Time    // when this bridge first saw each thing it staggers wakes for
 	reviewSkipped     map[string]bool         // reviews this agent held a claim during, so it goes behind free members
 	submittedAt       map[string]uint64       // the round of each task's submission awaiting review

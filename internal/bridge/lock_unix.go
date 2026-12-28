@@ -19,4 +19,7 @@ func lockFile(f *os.File) error {
 	return err
 }
 
+// closeOnExec keeps fd from the programs this process starts.
+func closeOnExec(fd int) { unix.CloseOnExec(fd) }
+
 func unlockFile(f *os.File) error { return unix.Flock(int(f.Fd()), unix.LOCK_UN) }

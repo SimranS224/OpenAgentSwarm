@@ -1521,7 +1521,8 @@ func (b *Bridge) rerunChallenge(ctx context.Context, cid string) CheckRun {
 	return run
 }
 
-// rerunSlot waits for the check's slot for a challenge's re-run, and says whether it got it: a review check waiting
+// rerunSlot waits for the check's slot, and the machine's check lock, for a challenge's re-run, holding
+// neither until it has both, and says whether it got them: a review check waiting
 // for the slot always takes it first, and one queued once a re-run holds it waits for that run, which its caps bound.
 func (b *Bridge) rerunSlot(ctx context.Context) bool {
 	tick := time.NewTicker(200 * time.Millisecond)
@@ -1536,7 +1537,7 @@ func (b *Bridge) rerunSlot(ctx context.Context) bool {
 				b.mu.Lock()
 				queued = b.checkQueuedLocked()
 				b.mu.Unlock()
-				if !queued {
+				if !queued && b.tryMachine() {
 					return true
 				}
 				<-b.checkSlot()
@@ -1609,7 +1610,7 @@ func (b *Bridge) runChallenge(ctx context.Context, key, principal string, e chal
 	if !b.rerunSlot(ctx) {
 		return notRun("stopped before it started: the bridge stopped", nil)
 	}
-	defer func() { <-b.checkSlot() }()
+	defer func() { b.leaveMachine(); <-b.checkSlot() }()
 	b.mu.Lock()
 	b.startRerunLocked(principal)
 	b.mu.Unlock()

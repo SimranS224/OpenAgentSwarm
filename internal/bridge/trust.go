@@ -457,7 +457,8 @@ func (b *Bridge) checkTree(ctx context.Context, m, dir, ref string, g *state.Git
 	return commit, nil
 }
 
-// runCheck runs the declared check in dir/tree, one check at a time per bridge, and records how it ended. For a
+// runCheck runs the declared check in dir/tree, one check at a time per bridge, and per machine where its bridges
+// share a check lock (waitMachine), and records how it ended. For a
 // declaration with a prepare step it first brings the repository's prepared tree to the base and seeds the check's
 // tree with what keep names there (prepareFor). It runs until it ends, its timeout, or a cancel (its submission
 // replaced or settled, or the bridge stopping), and removes dir.
@@ -482,6 +483,15 @@ func (b *Bridge) runCheck(ctx context.Context, job *checkJob, repo string, decl 
 		run.Why = "stopped before it started: the bridge stopped, or its submission was replaced or settled"
 		return
 	}
+	if !b.waitMachine(ctx, func() {
+		b.mu.Lock()
+		job.report.Check.Why = "another bridge on this machine is running a check, and they run one at a time"
+		b.mu.Unlock()
+	}) {
+		run.Why = "stopped before it started: the bridge stopped, or its submission was replaced or settled"
+		return
+	}
+	defer b.leaveMachine()
 	tree, tmp := filepath.Join(dir, "tree"), filepath.Join(dir, "tmp")
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		run.Why = "your bridge couldn't make the check's temporary folder: " + err.Error()
@@ -490,6 +500,7 @@ func (b *Bridge) runCheck(ctx context.Context, job *checkJob, repo string, decl 
 	status := func(s string) {
 		b.mu.Lock()
 		job.report.Check.Status, job.report.Check.Started = s, time.Now().UTC().Format(time.RFC3339)
+		job.report.Check.Why = ""
 		b.mu.Unlock()
 	}
 	if len(decl.Prepare) > 0 {

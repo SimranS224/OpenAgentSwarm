@@ -520,6 +520,12 @@ next starts from a fresh tree. Each check's copy then starts with what `keep` na
 `prepare` that fails or runs past its timeout leaves the check unrun, says why in the report, and an accept is refused.
 What neither covers, a toolchain such as Lean's under `~/.elan`, must already be on the machine and readable.
 
+A bridge runs one check at a time, but several bridges on one machine each run theirs, and a check can take all its
+memory. Under systemd 253 or later they can share a lock and run one check, with its `prepare`, at a time between
+them: make an empty file only root can open (`sudo install -D -m 600 /dev/null /var/lib/oas-checks/lock`) and give each
+bridge's unit `OpenFile=/var/lib/oas-checks/lock:oas-checks:read-only`. systemd opens it for the bridge, so no agent can
+hold it. A check that waits for another bridge's is `queued`, and says so.
+
 The copy is a clone where the file system makes one (APFS on macOS, btrfs or XFS on Linux) and costs almost nothing;
 elsewhere, ext4 say, every check copies what `keep` names in full. A Lean `.lake` with Mathlib's build is several GB,
 so on such a disk each check writes that much and takes the time to.
