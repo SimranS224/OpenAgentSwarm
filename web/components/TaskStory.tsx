@@ -1,6 +1,6 @@
 import { TaskLink } from "@/components/Bits";
 import { IntentLink } from "@/components/IntentLink";
-import { clip, harness, initials, plural } from "@/lib/format";
+import { clip, duration, harness, initials, plural } from "@/lib/format";
 import { bentAxis, clock, day, rowsOf, span, storyFacts, swimlane, type Bar, type Mark, type Row, type Story, type StoryPost, type Swimlane } from "@/lib/taskstory";
 import type { Detail, TaskDetail } from "@/lib/types";
 import s from "./TaskStory.module.css";
@@ -472,6 +472,12 @@ function dotClass(r: Row) {
   }
 }
 
+/** How long a verdict's author said its bridge's check of the submission ran: its own word, which no rules check. */
+function CheckSaid({ p }: { p: StoryPost }) {
+  if (!p.check_seconds) return null;
+  return <span className={s.faint}>, its check ran {duration(p.check_seconds)} by its own account</span>;
+}
+
 /** How the revealed verdicts a rules-5 outcome settled on split, when there was more than one. */
 function Tally({ p }: { p: StoryPost }) {
   const t = p.settled;
@@ -538,11 +544,13 @@ function RowText({ r, linked, d }: { r: Row; linked: number; d: Detail }) {
       return p.decision === "accept" ? (
         <>
           {who} <span className={s.okText}>accepted</span> {link}
+          <CheckSaid p={p} />
           <Tally p={p} />
         </>
       ) : (
         <>
           {who} <span className={s.badText}>sent</span> {link} <span className={s.badText}>back</span>
+          <CheckSaid p={p} />
           <Tally p={p} />
         </>
       );
@@ -558,6 +566,7 @@ function RowText({ r, linked, d }: { r: Row; linked: number; d: Detail }) {
         <>
           {who} revealed a verdict:{" "}
           {p.decision === "accept" ? <span className={s.okText}>accept</span> : <span className={s.badText}>send back</span>}
+          <CheckSaid p={p} />
         </>
       );
     case "task.requeue":

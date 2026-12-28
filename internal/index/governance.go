@@ -65,6 +65,9 @@ type Governance struct {
 	// ReviewerDisagreement is rules 5's audited verdicts the settled outcome overturned: reviewers disagreeing, which
 	// no reset undoes and no member is blamed for here.
 	ReviewerDisagreement *ReviewerDisagreement `json:"reviewer_disagreement,omitempty"`
+	// CheckTimes sets accepts of code submissions against the check times their reviewers reported; nil until the
+	// swarm has accepted one.
+	CheckTimes *CheckTimes `json:"check_times,omitempty"`
 	// Votes is left out unless the index serves it (Index.VoteAgreement).
 	Votes *VoteAgreement `json:"votes,omitempty"`
 }
@@ -234,6 +237,8 @@ type govAcc struct {
 
 	lapsed map[string]bool   // by auditKey, each lapsed audit: whether it counted as missed
 	missed map[string]uint64 // by principal an audit lapsed to, its audits_missed after the last entry
+
+	checks *checkTimer
 }
 
 type govReversal struct {
@@ -266,7 +271,7 @@ func newGovAcc() *govAcc {
 		challenges: map[string]govChallenge{}, waiting: map[string]uint64{}, days: map[string]*EscalationDay{},
 		counted: map[[2]string]bool{}, authors: map[string]bool{}, subjects: map[string]bool{},
 		window: map[[2]string]uint64{}, subs: map[string]*govSub{}, people: newPeopleAcc(),
-		lapsed: map[string]bool{}, missed: map[string]uint64{}}
+		lapsed: map[string]bool{}, missed: map[string]uint64{}, checks: newCheckTimer()}
 }
 
 // utcDay is the UTC date of a round, or "" for round 0: entries before a swarm's first tick have no time.
@@ -378,6 +383,7 @@ func (a *govAcc) note(st *state.State, b *bridge.Bridge, index int64, id string,
 	act, _ := m.Action()
 	switch eff.Kind {
 	case "clock.tick":
+		a.checks.tick(round)
 		a.surge(st, day)
 		a.lapses(st)
 		if d := a.days[day]; d != nil {
@@ -397,6 +403,9 @@ func (a *govAcc) note(st *state.State, b *bridge.Bridge, index int64, id string,
 	case "task.submit":
 		if tk := st.Tasks[eff.Task]; tk != nil && tk.Repo != "" && tk.Submission != nil {
 			a.subs[tk.ID] = &govSub{entry: tk.Submission.Entry, round: round, sendBacks: tk.SendBacks}
+			if g := tk.Submission.Git; g != nil {
+				a.checks.submit(tk.ID, tk.Submission.Entry, change{g.Base, g.Head}, round)
+			}
 		}
 	case "task.review", "task.reveal":
 		if s := a.subs[eff.Task]; s != nil {
@@ -404,6 +413,7 @@ func (a *govAcc) note(st *state.State, b *bridge.Bridge, index int64, id string,
 				s.lat = append(s.lat, *d)
 			}
 		}
+		a.verdict(eff.Kind == "task.reveal", eff.Task, eff.Author, index, act.Raw)
 	case "task.reopen":
 		if at, ok := a.waiting[eff.Task]; ok {
 			delete(a.waiting, eff.Task)
@@ -421,6 +431,35 @@ func (a *govAcc) note(st *state.State, b *bridge.Bridge, index int64, id string,
 	a.closeRemovals(st, round, day)
 	a.people.note(st, index, id, eff.Kind, eff.Author, act)
 	a.missedNow(st)
+}
+
+// verdict notes a review or a reveal of a code submission for CheckTimes: a sealed review's time, or an accept with the
+// check time it reports. A sealed review's check_seconds is ignored, as its bridge never sends one: it would hint at
+// the verdict.
+func (a *govAcc) verdict(reveal bool, task, by string, index int64, raw json.RawMessage) {
+	if a.checks.subs[task] == nil {
+		return
+	}
+	var r struct {
+		Decision     string          `json:"decision"`
+		Submission   *int64          `json:"submission"`
+		Commitment   string          `json:"commitment"`
+		CheckSeconds json.RawMessage `json:"check_seconds"`
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return
+	}
+	sub := int64(-1)
+	if r.Submission != nil {
+		sub = *r.Submission
+	}
+	switch {
+	case !reveal && r.Commitment != "" && r.Decision == "":
+		a.checks.seal(task, sub, by)
+	case r.Decision == "accept":
+		n, ok := checkSeconds(r.CheckSeconds)
+		a.checks.accept(task, sub, by, index, n, ok, reveal)
+	}
 }
 
 // day is the escalations of a UTC day, made on first use with the members active at st.
@@ -441,6 +480,9 @@ func (a *govAcc) tasks(st *state.State, day string, eff state.Effect) {
 		tk := st.Tasks[id]
 		if tk == nil {
 			return
+		}
+		if tk.Status == "accepted" {
+			a.checks.forget(id)
 		}
 		if _, ok := a.waiting[id]; !ok && tk.Status == "needs-human" {
 			a.waiting[id] = st.Round
@@ -710,6 +752,9 @@ func (g *govReplay) view(swarm string, votes bool) Governance {
 		v.ReviewLatency = append(v.ReviewLatency, latencyDay(a.latDay, a.lat))
 	}
 	v.ReviewerDisagreement = disagreement(st)
+	if a.checks.v.Accepts > 0 {
+		v.CheckTimes = a.checks.view()
+	}
 	if votes {
 		v.Votes = voteAgreement(st)
 	}
