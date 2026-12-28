@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/person/persontest"
 )
 
 // Rules 7's hold (hold7.go): the vectors here hold a removal's subject by its jurors' yes votes at the count and one
@@ -15,8 +17,8 @@ import (
 // don't send and what they still do, its claims released, its submissions waiting and drawn afresh or sent back to
 // rebase when the hold lifts, its sealed verdicts withheld without the cost, the draws that pass it over, its seats set
 // aside on a proposal, a bench and a panel and back at the lift, the lifts as a case is applied, dismissed, unheard and
-// conflicted, two removals of one principal, a hold a lift brings about, a fair reset's step whose worker is held, and
-// random cases on a bench of five while members work. vectors45_test.go writes their logs to conformance/state7/hold/.
+// conflicted, one removal of a principal at a time, a hold a lift brings about, a fair reset's step whose worker is held,
+// and random cases on a bench of five while members work. vectors45_test.go writes their logs to conformance/state7/hold/.
 
 // holdWorld is jurorWorld(n) with the jurors named seated, under preset with a case's window caseWindow and extra's
 // knobs over it, everyone having posted since.
@@ -666,7 +668,7 @@ func holdVectors() []vector {
 			win := w.panelOf(b).Window
 			rnd, _ := TickRandomness(sigFor(d + win))
 			want := slices.Clone(drawn)
-			want[1] = DrawPanelSeat(rnd, b, 2, left)
+			want[1] = w.seatOf(rnd, b, 2, left)
 			w.tickTo(d + win)
 			w.wantPanel(b, want, []string{y})
 			if p := w.p(b); p.Votes[x] != "yes" || !slices.Contains(p.Electorate, x) {
@@ -693,52 +695,54 @@ func holdVectors() []vector {
 			}
 			w.noHolds()
 		}},
-		{"hold/a hold on a principal another removal removed stands until its own case closes, conflicted, and a " +
-			"third removal of another of its agents, its juror's yes reached meanwhile, holds no one then",
-			func(c *vctx) {
-				w := c.holdWorld(6, "small-trusted", nil, "m00", "m01", "m02")
-				w.joinUnder("m04-b", w.by["m04"])
-				w.joinUnder("m04-c", w.by["m04"])
-				holds := w.removal(w.founder, "m04")
-				other := w.removal(w.by["m05"], "m04-b")
-				third := w.removal(w.by["m03"], "m04-c")
-				mustOK(c.t, w.vote(w.by["m00"], holds, "yes"))
-				w.heldBy("m04", holds, w.st.Round)
-				mustOK(c.t, w.vote(w.by["m02"], third, "yes"))
-				w.cast(other, "yes", w.actors("m00", "m01")...)
-				w.tickTo(w.p(other).MinRound)
-				w.want(other, "applied")
-				w.want(holds, "open")
-				w.want(third, "open")
-				w.heldBy("m04", holds, w.p(holds).HeldRound)
-				mustOK(c.t, w.vote(w.by["m01"], holds, "yes"))
-				w.want(holds, "conflicted")
-				w.noHolds()
-			}},
-		{"hold/three removals of one principal's agents: the first to reach hold holds it, and as each is dismissed " +
-			"the earliest opened of the others, reached meanwhile, holds it at once", func(c *vctx) {
-			w := c.holdWorld(6, "small-trusted", nil, "m00", "m01", "m02")
+		{"hold/a removal opened under rules 6 is no case, so one opens beside it under rules 7, and the hold on a " +
+			"principal the older one then removes stands until its own case closes, conflicted", func(c *vctx) {
+			w := &pw{c.world("all", 7, func(g *Genesis) { g.Rules = 6 }), map[string]persontest.Signer{}}
 			w.joinUnder("m04-b", w.by["m04"])
-			w.joinUnder("m04-c", w.by["m04"])
-			first := w.removal(w.founder, "m04")
-			second := w.removal(w.by["m05"], "m04-b")
-			third := w.removal(w.by["m03"], "m04-c")
-			mustOK(c.t, w.vote(w.by["m00"], first, "yes"))
-			at := w.st.Round
-			w.tickBy(3)
-			mustOK(c.t, w.vote(w.by["m02"], third, "yes"))
-			mustOK(c.t, w.vote(w.by["m01"], second, "yes"))
-			w.heldBy("m04", first, at)
-			for _, pid := range []string{second, third} {
-				if p := w.p(pid); p.HeldRound != 0 {
-					c.t.Fatalf("case %s's held_round %d", pid, p.HeldRound)
+			w.pass(w.founder, "policy.set", jsonOf(map[string]any{"windows": map[string]Window{
+				"member.remove": {Min: 6 * DayRounds, Max: 7 * DayRounds}}}))
+			older := w.open(w.founder, "member.remove", "m04-b")
+			w.allVote(older, "yes")
+			w.pass(w.founder, "rules.set", "7")
+			for _, a := range append([]*actor{w.founder}, w.m...) {
+				if w.st.RulesIn() < 7 {
+					mustOK(c.t, w.support(a, 7))
 				}
 			}
+			w.bindAll(jurorKey, w.actors("m00", "m01", "m02", "m03", "m05", "m06")...)
+			w.jurors("m00", "m01", "m02")
+			w.govern(gov("small-trusted", map[string]any{"window": Window{Min: 200, Max: 5 * DayRounds}}))
+			holds := w.removal(w.founder, "m04")
+			mustOK(c.t, w.vote(w.by["m00"], holds, "yes"))
+			w.heldBy("m04", holds, w.st.Round)
+			w.tickTo(w.p(older).MinRound)
+			w.want(older, "applied")
+			w.want(holds, "open")
+			w.heldBy("m04", holds, w.p(holds).HeldRound)
+			mustOK(c.t, w.vote(w.by["m01"], holds, "yes"))
+			w.want(holds, "conflicted")
+			w.noHolds()
+		}},
+		{"hold/a principal has one removal open at a time, whichever of its agents one names, so one hold: while a " +
+			"removal holds it another of a second agent is refused, and once that is dismissed the second agent's is " +
+			"a refiling, whose juror's yes holds the principal anew", func(c *vctx) {
+			w := c.holdWorld(6, "small-trusted", nil, "m00", "m01", "m02")
+			w.joinUnder("m04-b", w.by["m04"])
+			first := w.removal(w.founder, "m04")
+			mustOK(c.t, w.vote(w.by["m00"], first, "yes"))
+			w.heldBy("m04", first, w.st.Round)
+			w.tickBy(3)
+			_, err := w.fileRemoval(w.by["m05"], "m04-b")
+			w.wantRefused(err, "case "+first+", a member.remove about "+w.principal(w.by["m04"])+", is open")
 			w.dismissCase(first)
+			w.noHolds()
+			_, err = w.fileRemoval(w.by["m05"], "m04-b")
+			w.wantRefused(err, "a refiling within")
+			w.post(w.by["m05"])
+			second := w.refiled(w.by["m05"], "m04-b")
+			mustOK(c.t, w.vote(w.by["m01"], second, "yes"))
 			w.heldBy("m04", second, w.st.Round)
 			w.dismissCase(second)
-			w.heldBy("m04", third, w.st.Round)
-			w.dismissCase(third)
 			w.noHolds()
 		}},
 		{"hold/a juror's yes a hold set aside counts again when the hold lifts, and holds another case's subject " +

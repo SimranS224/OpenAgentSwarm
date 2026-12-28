@@ -83,12 +83,13 @@ after it opens, a tick past a draw round is refused and one at it needs drand's 
 an independent big-integer reading of the SHA-256 picks; a seat whose member didn't vote within the window is drawn
 again, its member passed over for good, and a seat no candidate is left for keeps its member; a struck seat is empty and
 still in N; `panel+jurors` sits bench and panel as one, absent jurors leaving N at `max_round` unless drawn before they
-were seated; a candidate seated as a juror before the draw isn't drawn; recusal and a delegation on a panel case; no draw
-at or after `max_round`; random panel cases run on four seeds under both adjudicators. A dismissal writes `filings`, a refiling needs an entry logged
-after it and opens only below `refile.max` within `refile.rounds`, for every filer, for removals, retractions and resets
-alike. `TestPanels7InPlaceMatchesCopies` and `TestRefile7InPlaceMatchesCopies` replay every vector in place and on
-copies, and `TestPanels7Snapshots` and `TestRefile7Snapshots` start a replica from a snapshot at each tick their logs
-keep, so a panel and `filings` come back from their leaves; CI's property step runs them.
+were seated; a candidate seated as a juror before the draw isn't drawn; recusal and a delegation on a panel case; no
+draw at or after `max_round`; random panel cases run on four seeds under both adjudicators. A dismissal writes
+`filings`, a refiling needs an entry logged after it and opens only below `refile.max` within `refile.rounds`, counted
+per filing principal under a bench and for every filer together otherwise, for removals, retractions and resets alike.
+`TestPanels7InPlaceMatchesCopies` and `TestRefile7InPlaceMatchesCopies` replay every vector in place and on copies, and
+`TestPanels7Snapshots` and `TestRefile7Snapshots` start a replica from a snapshot at each tick their logs keep, so a
+panel and `filings` come back from their leaves; CI's property step runs them.
 
 **The hold** (rules 7; `internal/state/hold7_vectors_test.go`, the `state7/hold/` vectors, which the Python checker
 replays): a removal's jurors' yes votes hold its subject's principal at `hold`, not one short, and only jurors sitting
@@ -99,15 +100,23 @@ lifts, and still post, rotate a key, leave and sign a constitutional vote; its c
 them; its submissions wait, then are drawn afresh or sent back to rebase at the lift; its sealed verdicts count as
 withheld without the cost; every draw passes it over; its seats are set aside, out of N, a late quorum and the vouched
 count, and come back; holds lift as cases are applied, dismissed, unheard and conflicted, and a lift holds anew by the
-earliest opened other removal whose jurors' yes reach its hold, unless its subject was removed; a fair reset reopens a
-held worker's later step. Three random logs run a bench of five through 120 steps each of removals, votes and work,
-checking after each step that every hold is an open removal's, within its window (`HoldBounded`), that every open
-removal whose jurors' counted yes reach its hold holds its subject (`HoldByJurorsOnly`), and that a held agent's refused
-entry changes nothing (`HeldInert`); under the default profile seeds 1 to 3 hold someone through 14 to 31 of their
-entries and lift 1 to 4 holds each. `TestHold7InPlaceMatchesCopies` replays every vector in place and on copies, and
-`TestHold7Snapshots` starts a replica from a snapshot at each tick, so `holds` and a case's `hold` and `held_round` come
-back from their leaves; CI's property step runs them, and the race job one hand-written vector in four under the default
-profile, `TestStateVectors45` replaying the logs of another one in four there.
+earliest opened other removal whose jurors' yes reach its hold; a fair reset reopens a held worker's later step. Three
+random logs run a bench of five through 120 steps each of removals, votes and work, checking after each step that every
+hold is an open removal's, within its window (`HoldBounded`), that every open removal whose jurors' counted yes reach
+its hold holds its subject (`HoldByJurorsOnly`), and that a held agent's refused entry changes nothing (`HeldInert`);
+under the default profile seeds 1 to 3 hold someone through 14 to 31 of their entries and lift 1 to 4 holds each.
+`TestHold7InPlaceMatchesCopies` replays every vector in place and on copies, and `TestHold7Snapshots` starts a replica
+from a snapshot at each tick, so `holds` and a case's `hold` and `held_round` come back from their leaves; CI's property
+step runs them, and the race job one hand-written vector in four under the default profile, `TestStateVectors45`
+replaying the logs of another one in four there.
+
+**Attacks on cases** (rules 7; `internal/state/redteam7_cases_test.go`): an accused member's allies using up the
+refiling cap before an honest filing, for a removal, a retraction and a reset; a founder that vouched for the whole
+bench, whose removal doesn't open until people seat others; an offender tying jurors to itself; three removals of one
+principal at once; six of a research panel's seven against three jurors; a `policy.set` stretching a hold; one juror
+holding a member in case after case; a filer filling its docket; jurors replaced under an open case; a panel candidate
+leaving once the round is public; a held principal's agents leaving and joining; and a member signing one filing until
+it draws the panel it wants.
 
 **The auditors** (rules 7; `internal/state/audit7_vectors_test.go`, the `state7/audit/` vectors, which the Python
 checker replays): `audit` in a role is refused under rules 6 and taken under rules 7, each permission once; an auditor's

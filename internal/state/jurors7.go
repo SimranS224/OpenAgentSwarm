@@ -394,11 +394,15 @@ func (s *State) benchSeats(p *Proposal, g Governance, subject string, ties map[s
 }
 
 // caseFiling checks what rules 7 asks of a member.remove or repo.reset filed by mem, a case: no re-confirm, since a
-// case is filed anew with its parties and seats as they are then; the filing cap; and evidence: for a removal 1 to 10
-// entries logged before it, the acts in the log the case is about, and for a reset 0 to 10, which a refiling needs.
-func (s *State) caseFiling(mem *Member, typ, reconfirms string, ev []int64, index int64) error {
+// case is filed anew with its parties and seats as they are then; no removal by the subject's own principal; the filing
+// cap; and evidence: for a removal 1 to 10 entries logged before it, the acts in the log the case is about, and for a
+// reset 0 to 10, which a refiling needs.
+func (s *State) caseFiling(mem *Member, typ, value, reconfirms string, ev []int64, index int64) error {
 	if reconfirms != "" {
 		return fmt.Errorf("under rules 7 a %s is a case, which isn't re-confirmed: propose it again", typ)
+	}
+	if err := s.selfFiled(mem, typ, value); err != nil {
+		return err
 	}
 	if err := caseEvidence(typ, ev, index); err != nil {
 		return err

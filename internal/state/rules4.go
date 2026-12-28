@@ -1157,7 +1157,7 @@ func (s *State) propose4(index int64, id string, mem *Member, typ, value, ration
 	refiled := "" // the filings record a refiled case counts on
 	case7 := (typ == "repo.reset" || typ == "member.remove") && s.RulesIn() >= 7
 	if case7 {
-		if err := s.caseFiling(mem, typ, reconfirms, ev, index); err != nil {
+		if err := s.caseFiling(mem, typ, value, reconfirms, ev, index); err != nil {
 			return "", err
 		}
 	}
@@ -1173,6 +1173,11 @@ func (s *State) propose4(index int64, id string, mem *Member, typ, value, ration
 	for _, oid := range slices.Sorted(maps.Keys(s.Proposals)) {
 		if other := s.Proposals[oid]; other.Status == "open" && other.Type == typ && other.Value == value {
 			return "", errors.New("an identical proposal is already open")
+		}
+	}
+	if case7 {
+		if err := s.caseOpenOn(typ, value); err != nil {
+			return "", err
 		}
 	}
 	pid := ShortID("p-", id)
@@ -1192,7 +1197,7 @@ func (s *State) propose4(index int64, id string, mem *Member, typ, value, ration
 		s.touchProposal(old)
 		old.ReconfirmedBy = pid
 	} else if case7 {
-		if refiled, err = s.checkRefile(typ, value, ev); err != nil {
+		if refiled, err = s.checkRefile(typ, value, []string{mem.Principal}, ev); err != nil {
 			return "", err
 		}
 		parties, subject := s.caseParties(mem, typ, value)
@@ -1216,7 +1221,7 @@ func (s *State) propose4(index int64, id string, mem *Member, typ, value, ration
 		return "", errors.New("proposal id collision")
 	}
 	s.insertProposal(p)
-	s.countRefile(refiled)
+	s.countRefile(refiled, []string{mem.Principal})
 	return pid, nil
 }
 
@@ -1295,7 +1300,7 @@ func (s *State) vote4(mem *Member, p *Proposal, choice string, ps *person.Person
 		}
 		if n > 0 && yes >= Quorum(n) && vYes >= Quorum(vN) {
 			p.QuorumRound = s.Round
-			if end := satAdd(s.Round, s.extensionRounds()); end > p.MaxRound {
+			if end := satAdd(s.Round, s.extension(p)); end > p.MaxRound {
 				p.MaxRound = end
 			}
 		}

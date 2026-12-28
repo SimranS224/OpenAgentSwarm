@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -72,6 +73,12 @@ func (w *pw) schedule(pid string) uint64 {
 	return w.panelOf(pid).Round
 }
 
+// seatOf is seat k of case pid's panel from randomness rnd of the candidates left.
+func (w *pw) seatOf(rnd [32]byte, pid string, k int, left []string) string {
+	p := w.p(pid)
+	return DrawPanelSeat(rnd, w.st.filingKey(p.Type, p.Value), p.OpenedEntry, k, left)
+}
+
 // expectDraw is case pid's panel's members and those passed over after a draw at round of the seats waiting, apart
 // from the rules: each seat in order, from the candidates left, sorted (not drawn, not passed over, current and of no
 // juror's principal), its member, if it had one, passed over.
@@ -99,7 +106,7 @@ func (w *pw) expectDraw(pid string, round uint64, waiting ...int) (drawn, passed
 		if old := drawn[k-1]; old != "" {
 			passed = append(passed, old)
 		}
-		drawn[k-1] = DrawPanelSeat(rnd, pid, k, left)
+		drawn[k-1] = w.seatOf(rnd, pid, k, left)
 	}
 	return drawn, passed
 }
@@ -148,7 +155,8 @@ func panelsVectors() []vector {
 				w.wantRefused(w.vote(w.by["m00"], pid, "yes"), fmt.Sprintf("is drawn at drand round %d", d))
 				want, _ := w.expectDraw(pid, d, 1, 2, 3, 4, 5)
 				rnd, _ := TickRandomness(sigFor(d))
-				h := sha256.Sum256([]byte("oas-case-draw-7\n" + hex.EncodeToString(rnd[:]) + "\n" + pid + "\n1"))
+				h := sha256.Sum256([]byte("oas-case-draw-7\n" + hex.EncodeToString(rnd[:]) + "\nmember.remove/" +
+					w.principal(w.by["m07"]) + "\n" + strconv.FormatInt(w.p(pid).OpenedEntry, 10) + "\n1"))
 				if i := new(big.Int).Mod(new(big.Int).SetBytes(h[:]), big.NewInt(int64(len(cands)))); want[0] !=
 					cands[i.Int64()] {
 					c.t.Fatalf("seat 1 is %s, not the candidate the hash names, %s", want[0], cands[i.Int64()])

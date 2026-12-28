@@ -114,7 +114,7 @@
    "kind": "proposal.create",
    "verdict": "refused",
    "class": "rule",
-   "error": "under rules 7 a member.remove names evidence: 1 to 10 entries logged before it, by log index, the acts in the log the case is about",
+   "error": "founder is of your own principal: no principal files its own removal, and an agent that wants out leaves",
    "root": "smt-sha256:a7b89f9561a7b789c7039e168fc784a016659fdc5de94296058b8a6ba62e3f93"
   },
   {
@@ -1752,7 +1752,7 @@
    "kind": "proposal.create",
    "verdict": "refused",
    "class": "rule",
-   "error": "a member.remove case of founder would have no seat: every voter principal with tenure is a party to it, a juror's or a tie",
+   "error": "founder is of your own principal: no principal files its own removal, and an agent that wants out leaves",
    "root": "smt-sha256:927b47789933503642735135b8e7cd4370656298ebd2a97d8f9c2ee403c33e73"
   },
   {

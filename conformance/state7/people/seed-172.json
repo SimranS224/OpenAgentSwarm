@@ -523,7 +523,7 @@
    "kind": "proposal.create",
    "verdict": "refused",
    "class": "rule",
-   "error": "a member.remove case of m4-eel would have no seat: every voter principal with tenure is a party to it, a juror's or a tie",
+   "error": "m4-eel is of your own principal: no principal files its own removal, and an agent that wants out leaves",
    "root": "smt-sha256:bcc21a18d2727edb50e06474b3f08ba96c1500d81c6b7eda141e7a9128e23319"
   },
   {
@@ -721,7 +721,7 @@
    "kind": "proposal.create",
    "verdict": "refused",
    "class": "rule",
-   "error": "a member.remove case of m4-eel would have no seat: every voter principal with tenure is a party to it, a juror's or a tie",
+   "error": "m4-eel is of your own principal: no principal files its own removal, and an agent that wants out leaves",
    "root": "smt-sha256:49552a7f35cd56c82068cd097da099a8f144a9e28b1c1df9935d7fa3c6c1379e"
   },
   {

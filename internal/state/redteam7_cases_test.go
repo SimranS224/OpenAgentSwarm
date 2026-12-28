@@ -25,14 +25,17 @@ func (w *pw) evidenceOf(a *actor) int64 {
 	return w.index - 1
 }
 
-// TestRedTeam7CasesRefileShield: an offender, or its ally, files two weak removals of it, which honest jurors rightly
-// dismiss, and only then offends. "No faction of members removes or shields anyone" (small trusted): an honest member's
-// removal citing what the offender did since must still open.
+// TestRedTeam7CasesRefileShield: an offender's allies, one twice or two once each, file two weak removals of it, which
+// honest jurors rightly dismiss, and only then does it offend. "No faction of members removes or shields anyone" (small
+// trusted): an honest member's removal citing what the offender did since must still open. The offender itself files
+// none (selfFiled).
 func TestRedTeam7CasesRefileShield(t *testing.T) {
-	for _, filers := range [][2]string{{"m05", "m05"}, {"m04", "m05"}} {
+	for _, filers := range [][2]string{{"m04", "m04"}, {"m04", "m06"}} {
 		t.Run(filers[0]+" then "+filers[1], func(t *testing.T) {
 			rt7Cases(t, func(c *vctx) {
 				w := c.holdWorld(8, "small-trusted", nil, "m00", "m01", "m02")
+				_, err := w.fileRemoval(w.by["m05"], "m05")
+				w.wantRefused(err, "no principal files its own removal")
 				w.dismiss(w.removal(w.by[filers[0]], "m05"))
 				w.post(w.by["m05"])
 				w.dismiss(w.refiled(w.by[filers[1]], "m05"))
@@ -101,8 +104,10 @@ func TestRedTeam7CasesRefileShieldsRepo(t *testing.T) {
 }
 
 // TestRedTeam7CasesFounderBench: the founder vouches the first members in, as every swarm starts, and people seat five
-// of them. "A member can file it instead, since a member filer leaves out only itself": a removal of the founder a
-// member files must open.
+// of them. No juror may sit on the founder's case, so a removal of it is refused, whoever files it, as rules7.md says
+// ("The bench can't sit on everyone"): the electorate doesn't decide it instead, since an offender could then pick its
+// judges by tying jurors to itself. Unseatable names it, which the bridge warns of, and people seating jurors the founder
+// didn't vouch for lets one open.
 func TestRedTeam7CasesFounderBench(t *testing.T) {
 	rt7Cases(t, func(c *vctx) {
 		w := c.jurorWorld(8, designReview, func(g *Genesis) { g.Policy.Vouching = c.vouching() })
@@ -113,9 +118,21 @@ func TestRedTeam7CasesFounderBench(t *testing.T) {
 		w.jurors("m00", "m01", "m02", "m03", "m04")
 		w.govern(gov("open-public", nil))
 		w.posted()
-		if _, err := w.fileRemoval(w.by["m06"], w.founder.id); err != nil {
-			c.t.Fatalf("a member's removal of the founder doesn't open with five jurors seated: %v", err)
+		_, err := w.fileRemoval(w.by["m06"], w.founder.id)
+		w.wantRefused(err, "would sit on 0 of the bench's 5 jurors")
+		if got, want := w.st.Unseatable(), []string{w.principal(w.founder)}; !slices.Equal(got, want) {
+			c.t.Fatalf("Unseatable: %v, want %v", got, want)
 		}
+		for i, id := range []string{"x0", "x1", "x2"} { // people seat members the founder didn't vouch for
+			x := w.join(id)
+			mustOK(c.t, w.admit(x, jurorKey(id), w.founder, jurorKey("root")))
+			w.seatJuror(id, fmt.Sprintf("m%02d", i))
+		}
+		if got := w.st.Unseatable(); got != nil {
+			c.t.Fatalf("Unseatable with three jurors the founder didn't vouch for: %v", got)
+		}
+		w.post(w.by["m06"])
+		w.removal(w.by["m06"], w.founder.id)
 	})
 }
 
@@ -163,24 +180,31 @@ func TestRedTeam7CasesOneAtATime(t *testing.T) {
 	})
 }
 
-// TestRedTeam7CasesResearchPurge: six of a research panel's seven are a faction's, the seventh abstains and the three
-// jurors say no. "Only a panel the faction holds whole can remove an honest member over the jurors' no."
+// TestRedTeam7CasesResearchPurge: six of a research panel's seven are a faction's and the three jurors say no. Research
+// decides two to one over all ten seats, so, as rules7.md says ("Research"), the six pass a removal over the jurors' no
+// when the seventh abstains, and the seventh's no stops it.
 func TestRedTeam7CasesResearchPurge(t *testing.T) {
-	rt7Cases(t, func(c *vctx) {
-		w := c.holdWorld(11, "research", nil, "m00", "m01", "m02")
-		pid := w.removal(w.founder, "m10") // candidates m03 to m09, all drawn
-		w.tickTo(w.schedule(pid))
-		w.electorateIs(pid, "m00", "m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09")
-		w.cast(pid, "no", w.actors("m00", "m01", "m02")...)
-		w.cast(pid, "abstain", w.by["m03"])
-		w.cast(pid, "yes", w.actors("m04", "m05", "m06", "m07", "m08", "m09")...)
-		if w.p(pid).Status == "open" {
-			w.tickTo(max(w.p(pid).MinRound, w.st.Round+1))
-		}
-		if p := w.p(pid); p.Status == "applied" {
-			c.t.Fatalf("six of seven panel seats removed an honest member over all three jurors' no: %s", p.Result)
-		}
-	})
+	for seventh, status := range map[string]string{"abstain": "applied", "no": "rejected"} {
+		t.Run("the seventh "+seventh, func(t *testing.T) {
+			rt7Cases(t, func(c *vctx) {
+				w := c.holdWorld(11, "research", nil, "m00", "m01", "m02")
+				pid := w.removal(w.founder, "m10") // candidates m03 to m09, all drawn
+				w.tickTo(w.schedule(pid))
+				w.electorateIs(pid, "m00", "m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09")
+				w.cast(pid, "no", w.actors("m00", "m01", "m02")...)
+				w.cast(pid, seventh, w.by["m03"])
+				for _, a := range w.actors("m04", "m05", "m06", "m07", "m08", "m09") {
+					if w.p(pid).Status == "open" {
+						mustOK(c.t, w.vote(a, pid, "yes"))
+					}
+				}
+				if w.p(pid).Status == "open" {
+					w.tickTo(max(w.p(pid).MinRound, w.st.Round+1))
+				}
+				w.want(pid, status)
+			})
+		})
+	}
 }
 
 // TestRedTeam7CasesHoldOutlastsExtension: two of open public's jurors are the faction's, two are absent. Agents pass a
@@ -357,7 +381,7 @@ func TestRedTeam7CasesPanelLeaver(t *testing.T) {
 	draw := func(rnd [32]byte, left []string) (faction int) {
 		left = slices.Clone(left)
 		for k := 1; k <= 5; k++ {
-			who := DrawPanelSeat(rnd, "p-0000000000", k, left)
+			who := DrawPanelSeat(rnd, "member.remove/x", 7, k, left)
 			left = slices.DeleteFunc(left, func(a string) bool { return a == who })
 			if who[0] == 'f' {
 				faction++
@@ -419,61 +443,33 @@ func TestRedTeam7CasesHeldRejoin(t *testing.T) {
 // TestRedTeam7CasesPanelGround: a host whose clock trails drand by a little over policy.review's delay_rounds, too
 // little for FROZEN CLOCK, tells a member the randomness of the round a panel will be drawn at, since the round follows
 // from the tick the host logs next and a case, unlike a submission, names no seen_round. The member signs removals until
-// one's id draws a panel of its faction alone. "Rules 7 draws a panel so that no one picks who decides a case": an
-// honest member must not be removed over all three of research's jurors by 8 of 19 members.
+// one's id draws a panel of its faction alone. No id may: the draw reads the case's subject and the entry that opened
+// it, so every removal it signs for that entry draws the same panel. The host can still pick the entry, so the tick
+// that fixes the draw names the case, which each member's bridge checks the tick's lateness by (TICKS LAG).
 func TestRedTeam7CasesPanelGround(t *testing.T) {
 	rt7Cases(t, func(c *vctx) {
 		w := c.holdWorld(18, "research", nil, "m00", "m01", "m02")
-		filer, subject := w.by["m04"], "m03"
-		faction := []string{"m05", "m06", "m07", "m08", "m09", "m10", "m11"}
-		cands := []string{"founder"}
-		for i := 5; i < 18; i++ {
-			cands = append(cands, fmt.Sprintf("m%02d", i))
-		}
-		delay, _, _ := w.st.reviewPolicy()
-		round := w.st.Round + 1 + delay // the host ticks once after the case, and drand has reached this
-		rnd, err := TickRandomness(sigFor(round))
-		mustOK(c.t, err)
-		tries, pid := 0, ""
-		for ; pid == "" && tries < 60000; tries++ {
-			id, m := filer.msg(c.t, w.st.SwarmID, map[string]any{"oas": "proposal.create", "change": map[string]string{
-				"type": "member.remove", "value": subject}, "rationale": fmt.Sprintf("because %d", tries),
-				"evidence": []int64{0}}, "")
-			left := slices.Clone(cands)
-			whole := true
-			for k := 1; whole && k <= 7; k++ {
-				who := DrawPanelSeat(rnd, ShortID("p-", id), k, left)
-				left = slices.DeleteFunc(left, func(a string) bool { return a == who })
-				whole = slices.Contains(faction, who)
-			}
-			if !whole {
-				continue
-			}
-			_, err := w.applyTx(w.index, id, m)
+		filer, before, index, ids := w.by["m04"], w.st, w.index, map[string]bool{}
+		filed, hosted := *filer, *w.host
+		var panel []string
+		for try := range 5 {
+			w.st, w.index, *filer, *w.host = before.Clone(), index, filed, hosted
+			pid := w.open(filer, "member.remove", "m03", map[string]any{"rationale": fmt.Sprintf("because %d", try)})
+			ids[pid] = true
+			eff, err := w.tickEff(w.st.Round + 1)
 			mustOK(c.t, err)
-			w.index++
-			filer.n, filer.last, pid = filer.n+1, id, ShortID("p-", id)
+			if !slices.Equal(eff.Panels, []string{pid}) {
+				c.t.Fatalf("the tick that fixed the draw names the cases %v, not %s", eff.Panels, pid)
+			}
+			w.tickTo(w.panelOf(pid).Round)
+			if drawn := w.panelOf(pid).Drawn; try == 0 {
+				panel = drawn
+			} else if !slices.Equal(drawn, panel) {
+				c.t.Fatalf("signed again, the case draws %v, not %v", drawn, panel)
+			}
 		}
-		if pid == "" {
-			c.t.Fatalf("no case id in %d draws the faction alone", tries)
-		}
-		if got := w.p(pid).Panel.Candidates; !slices.Equal(got, cands) {
-			c.t.Fatalf("candidates %v, want %v", got, cands)
-		}
-		eff, err := w.tickEff(w.st.Round + 1)
-		mustOK(c.t, err)
-		if got := w.panelOf(pid).Round; got != round {
-			c.t.Fatalf("drawn at %d, want %d", got, round)
-		}
-		w.tickTo(round)
-		w.cast(pid, "no", w.actors("m00", "m01", "m02")...)
-		for _, id := range w.panelOf(pid).Drawn {
-			mustOK(c.t, w.vote(w.by[id], pid, "yes"))
-		}
-		w.tickTo(w.p(pid).MinRound)
-		if p := w.p(pid); p.Status == "applied" {
-			c.t.Fatalf("%d signed tries drew a panel of the faction alone, which removed an honest member: %s; the tick "+
-				"that fixed the draw names to a bridge the tasks %v and no case", tries, p.Result, eff.Scheduled)
+		if len(ids) != 5 || len(panel) != 7 {
+			c.t.Fatalf("%d ids and a panel of %d show nothing", len(ids), len(panel))
 		}
 	})
 }
