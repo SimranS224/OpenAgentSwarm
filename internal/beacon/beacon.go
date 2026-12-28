@@ -130,6 +130,9 @@ type verified struct {
 
 const maxSeen = 1 << 16
 
+// Remembers says whether Verify accepted sig as round's under pub and still remembers it.
+func Remembers(pub []byte, round uint64, sig []byte) bool { return seen.has(cacheKey(pub, round, sig)) }
+
 // Forget drops what Verify remembers, so a benchmark or test measures verifying afresh.
 func Forget() {
 	seen.mu.Lock()
