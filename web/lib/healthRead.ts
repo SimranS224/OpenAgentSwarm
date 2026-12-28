@@ -19,7 +19,7 @@ export async function loadHealth(d: Detail, now: number): Promise<Health> {
   for (const r of reads) {
     if (!r.ok) continue;
     read++;
-    for (const p of settled(r.data.thread, r.data.status)) {
+    for (const p of settled(r.data)) {
       const at = Date.parse(p.time ?? "");
       if (p.kind === "task.review" && p.decision === "send_back" && p.text && at > now - WEEK && at <= now)
         notes.push({ task: r.data.id, title: r.data.title, actor: p.actor, at, text: p.text });

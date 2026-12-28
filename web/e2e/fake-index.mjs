@@ -366,6 +366,8 @@ export function build(now = new Date(), { scale = false } = {}) {
   const NOW = new Date(Math.floor(now.getTime() / 60_000) * 60_000);
   const at = (base, minutes) => new Date(base.getTime() + minutes * 60_000);
   const iso = (d) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
+  /** When each rebased sealed task's accept was revealed (sealed5), apart from big's `sealed`, whose values are task ids. */
+  const sealedRevealAt = new Map();
 
   /** The founder's report of an independent check of the repository's head, which the site shows as a verdict. */
   const verdict = (swarm, handle, when, text) => ({
@@ -1060,8 +1062,9 @@ export function build(now = new Date(), { scale = false } = {}) {
 
   /**
    * Big's rules-5 reviews, which its rules 7 keeps: an accepted task whose drawn reviewer's verdict was sealed and then
-   * revealed, which settled it, and a waiting task with a sealed verdict in. The tasks are the last of their kind no
-   * other fixture of big's takes.
+   * revealed, which settled it; a waiting task with a sealed verdict in; and a task whose sealed accept was revealed
+   * three minutes ago, after another change in its repository landed, so it went back to its worker to rebase, which
+   * its page alone shows (taskDetail). The tasks are the last of their kind no other fixture of big's takes.
    */
   function sealed5(s) {
     const d = s.detail;
@@ -1069,7 +1072,11 @@ export function build(now = new Date(), { scale = false } = {}) {
     const free = (t) => t.summary && !taken.has(t.id) && !t.waits && !t.send_backs && t !== d.task_list[0];
     const accepted = d.task_list.filter((t) => t.status === "accepted" && free(t)).at(-1);
     const waiting = d.task_list.filter((t) => t.status === "submitted" && free(t) && !PAUSED_REVIEW.by.some((v) => t.waiting_for?.includes(v))).at(-1);
-    s.sealed = { accepted: accepted.id, waiting: waiting.id };
+    const revealAt = at(NOW, -3).getTime();
+    const lands = (t) => d.task_list.some((u) => u.status === "accepted" && u.repo === t.repo && Date.parse(u.accepted_at) > Date.parse(t.submitted_at) + 120_000 && Date.parse(u.accepted_at) < revealAt - 60_000);
+    const rebased = d.task_list.filter((t) => t.status === "submitted" && t !== waiting && t.repo && free(t) && lands(t)).at(-1);
+    s.sealed = { accepted: accepted.id, waiting: waiting.id, rebased: rebased.id };
+    sealedRevealAt.set(rebased.id, revealAt);
   }
 
   /**
@@ -1351,6 +1358,15 @@ export function build(now = new Date(), { scale = false } = {}) {
       const time = iso(new Date(Math.min(Date.parse(sub.time) + 60_000, NOW.getTime())));
       posts.push({ index: 0, time, actor: r.id, harness: r.harness, thread, task: t.id, kind: "task.review" });
     }
+    if (s.sealed?.rebased === t.id) {
+      const sub = posts.findLast((p) => p.kind === "task.submit");
+      const r = s.detail.member_list.find((m) => m.voter && m.id !== t.worker);
+      const sealedAt = iso(new Date(Date.parse(sub.time) + 60_000));
+      posts.push(
+        { index: 0, time: sealedAt, actor: r.id, harness: r.harness, thread, task: t.id, kind: "task.review" },
+        { index: 0, time: iso(new Date(sealedRevealAt.get(t.id))), actor: r.id, harness: r.harness, thread, task: t.id, kind: "task.reveal", decision: "accept", text: "Meets the criteria, and scripts/check.sh passes on the head it built on." },
+      );
+    }
     // Rules 5's contests: the won task first claimed by another member, its worker's claim a bid beside it; the live
     // task's claim with a bid a minute after it.
     if (s.contested?.won === t.id) {
@@ -1433,6 +1449,12 @@ export function build(now = new Date(), { scale = false } = {}) {
       d.reviewers = (t.reviewers_total <= (t.waiting_for?.length ?? 0) ? t.waiting_for : s.detail.member_list.filter((m) => m.voter).slice(0, 5).map((m) => m.id)).map((id) => ({ id, credits: true }));
     // Rules 5's audit of the waiting task's sealed verdict, on its page only, so the lists the visual baselines show
     // read as they did: its first reviewer (taskThread's) and the two drawn to check it, due in 20 minutes.
+    if (s.sealed?.rebased === t.id) {
+      Object.assign(d, { status: "claimed", claimant: t.worker, rebase: true, lease_until: iso(at(NOW, 57)) });
+      delete d.waiting_for;
+      delete d.reviewers_total;
+      delete d.reviewers;
+    }
     if (s.sealed?.waiting === t.id) {
       const voters = s.detail.member_list.filter((m) => m.voter && m.id !== t.worker).map((m) => m.id);
       d.review = { stage: "audit", verdicts: [voters[0]], drawn: voters.slice(1, 3), due_at: iso(at(NOW, 20)) };

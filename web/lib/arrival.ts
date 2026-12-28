@@ -129,7 +129,7 @@ const fromEvent = (e: Event): Step => ({ ...step(e.task!, e.task_title, e.time),
 
 /** The accept an accepted task got: a task is accepted once, by the last accept its thread keeps. */
 function acceptOf(t: TaskDetail): Post | undefined {
-  return lastAccept(t.thread, t.status);
+  return lastAccept(t);
 }
 
 /**
@@ -168,7 +168,7 @@ function summaryOf(t: TaskDetail | undefined, index: number) {
  */
 function reviewAfter(t: TaskDetail, after: number, id: string): ArrivalMember["first"]["review"] {
   if (!t.thread.length || t.thread[0].index > after) return undefined;
-  for (const p of settled(t.thread, t.status)) {
+  for (const p of settled(t)) {
     if (p.index <= after) continue;
     if ((p.kind === "task.claim" || p.kind === "task.submit") && p.actor !== id) return undefined;
     if (p.kind === "task.review" && (p.decision === "accept" || p.decision === "send_back"))

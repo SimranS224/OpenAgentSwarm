@@ -27,7 +27,7 @@ const base = (d: Detail) => ({
 });
 
 /** The entry of a task's thread that accepted it: its last accepting review, or under rules 5 the reveal that settled it. */
-export const acceptEntry = (t: TaskDetail) => lastAccept(t.thread, t.status);
+export const acceptEntry = (t: TaskDetail) => lastAccept(t);
 
 /**
  * An accepted task as a citation names it: its worker's, accepted by its reviewer, pinned to the review that did. A task

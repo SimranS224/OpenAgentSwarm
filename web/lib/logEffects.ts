@@ -127,7 +127,9 @@ export function entryEffects(e: EntryView, action: Record<string, unknown>, d: A
     case "task.reveal":
       return [
         [who, ` reveals its sealed verdict on `, task, `: ${e.decision === "accept" ? "accept" : "send back"}.`],
-        ["Once no verdict on the submission is left sealed, it settles on the revealed ones: accepted when more than half accept, else sent back."],
+        [
+          "Once no verdict on the submission is left sealed, it settles on the revealed ones: accepted when more than half accept, else sent back. An accept of a code change whose repository's head moved while its verdicts waited lands nothing: the submission goes back to its worker to rebase.",
+        ],
       ];
     case "task.reopen":
       return [[task, " opens again."]];

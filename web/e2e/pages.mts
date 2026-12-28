@@ -101,8 +101,8 @@ export type Swarm = {
    * people's permit let, one no permit let, and two waiting for review, the one holding the permit and one without. */
   floorTasks?: { permitted: string; unpermitted: string; held: string; refused: string };
   /** On big, rules 5's sealed reviews (fake-index.mjs's sealed5): an accepted task settled by its reviewer's revealed
-   * verdict, and a waiting task with a sealed verdict in. */
-  sealed?: { accepted: string; waiting: string };
+   * verdict, a waiting task with a sealed verdict in, and a task whose revealed accept went back to rebase. */
+  sealed?: { accepted: string; waiting: string; rebased: string };
   /** On big, rules 5's contests (fake-index.mjs's contested5): an accepted task its worker won in a draw against
    * `opener`'s claim, and a claimed task `bidder` bids for now. */
   contested?: { won: string; opener: string; live: string; bidder: string };
@@ -4076,6 +4076,20 @@ export const PAGES: Row[] = [
           await expect(p.getByText(/Waiting for verdicts from .+ and .+, drawn to check .+'s\./)).toHaveCount(1);
         },
     lacks: old ? /sealed verdict/ : /sent the work back|accepted the work|every reviewer is drawn/,
+  },
+  {
+    name: "task whose revealed accept went back to rebase",
+    path: (s) => !!s.sealed && `${s.base}/tasks/${enc(s.sealed.rebased)}`,
+    landmark: h1(),
+    // Its repository's head moved while its sealed verdict waited, so the accept landed nothing (internal/state settle).
+    says: old ? /needs a newer index/ : /revealed a verdict: accept[\s\S]*went back to .+ to rebase: .+ was accepted first/,
+    act: old
+      ? undefined
+      : async (p) => {
+          await expect(p.locator(".post .verb.accepted", { hasText: /^revealed an accept$/ })).toHaveCount(1);
+          await expect(p.locator(".task-tags")).toContainText("needs a rebase");
+        },
+    lacks: old ? /revealed a verdict/ : /accepted on the \w+|; accepted by \S+ at \d|accepted attempt \d/,
   },
   {
     name: "task won in a draw",

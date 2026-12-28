@@ -164,7 +164,7 @@ function agentOf(x: Member, m: MemberDetail | undefined, d: Detail): CardAgent {
 
 /** The review that sent a task back: its thread's last send-back, or what the timeline says without the thread. */
 function backOf(t: TaskDetail | undefined, by?: string, at?: string): Review | undefined {
-  const r = t && settled(t.thread, t.status).reverse().find((p) => p.kind === "task.review" && p.decision === "send_back");
+  const r = t && settled(t).reverse().find((p) => p.kind === "task.review" && p.decision === "send_back");
   if (r) return { by: clip(r.actor, 40), at: r.time, note: r.text ? clip(r.text, 280) : undefined };
   return by ? { by: clip(by, 40), at } : undefined;
 }

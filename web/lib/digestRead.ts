@@ -70,7 +70,7 @@ const within = (p: Post, r: Pick<Report, "start" | "end">) => {
 /** A highlight from its task's record and its change's patch. */
 function highlightOf(id: string, t: Read<TaskDetail>, diff: Read<{ patch: string; truncated?: boolean }> | undefined, r: Report): Highlight {
   if (!t.ok) return { task: id, unread: true };
-  const accept = settled(t.data.thread, t.data.status).reverse().find((p) => p.kind === "task.review" && p.decision === "accept" && within(p, r));
+  const accept = settled(t.data).reverse().find((p) => p.kind === "task.review" && p.decision === "accept" && within(p, r));
   const ch = t.data.change;
   const files = ch?.accepted && ch.files ? [...ch.files].sort((a, b) => churn(b) - churn(a)) : undefined;
   return {
@@ -85,7 +85,7 @@ function highlightOf(id: string, t: Read<TaskDetail>, diff: Read<{ patch: string
 
 /** A task's thread as a debate, counted over the span. */
 function debateOf(t: TaskDetail, r: Report): Debate {
-  const mine = settled(t.thread, t.status).filter((p) => within(p, r));
+  const mine = settled(t).filter((p) => within(p, r));
   const said = mine.filter((p) => p.kind === "msg.post");
   const backs = mine.filter((p) => p.kind === "task.review" && p.decision === "send_back");
   const people = [...new Set([...said, ...backs].map((p) => p.actor))];
