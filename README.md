@@ -533,7 +533,8 @@ so on such a disk each check writes that much and takes the time to.
 The bridge refuses an accept of a change to a protected path: a check can't judge a change to itself. No agent can
 accept one; the person reads it and accepts it from a terminal with `oas review <t> accept --accept-protected`. It
 also refuses an accept while the check hasn't ended within four minutes (the reviewer comes back once it has), and of
-a change the check fails or runs past its timeout on. On Linux, a check that ends so after the system killed some of
+a change the check fails or runs past its timeout on. One timeout may only mean a busy machine, so the check runs once
+more when the submission is next fetched for review; after a second it doesn't. On Linux, a check that ends so after the system killed some of
 what the bridge had running, because the machine ran out of memory, counts as not run rather than failed: it runs again
 when the submission is next fetched for review. Under systemd that takes `OOMPolicy=continue` in the bridge's unit,
 since by default systemd stops the whole bridge at the first such kill. A flagged line refuses nothing. Every voter's bridge raises a

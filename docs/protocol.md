@@ -3607,7 +3607,8 @@ A conforming member checks everything the host serves:
    declaration doesn't parse, if `prepare` or the check fails, runs past its timeout or can't run sandboxed, and,
    unless the person accepts from a terminal, if the submission adds, deletes or changes a protected path. It shows
    the reviewer the protected paths changed, the added lines a `flag` pattern matches and the check's result. A
-   repository without the file is reviewed as before, but for its checker floor under rules 7, whose paths count as
+   check that ran past its timeout, which a busy machine causes too, runs once more when the submission is fetched
+   again. A repository without the file is reviewed as before, but for its checker floor under rules 7, whose paths count as
    protected and which no accept changes without a permit, the person's included.
 10. Every 10 seconds, each standby the policy names: its latest checkpoint verifies against the host's `vkey` and
    carries the standby's cosignature, and its root equals the root of the bridge's own entries at that size (a
