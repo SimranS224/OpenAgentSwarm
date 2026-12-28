@@ -271,6 +271,8 @@ export type ProposalPeople = {
   yes: number;
   no: number;
   abstain: number;
+  /** A person.unbind opened under rules 7 whose subject's own seat is among seats: it counts, and votes nothing. */
+  subject_seat?: boolean;
   decided_by?: "people" | "agents";
   /** Who checked its seats and signatures: its rules when it opened under rules 7, this index before; absent from an
    * index from before it said. */

@@ -1407,7 +1407,8 @@ var fieldDocs = map[string]string{
 
 	"ProposalPeople.constitutional":     "Only people decide it: opened under rules 7, its state gives it the people rule (person.unbind today); before them, its type is one rules 7 keeps for people (governance.set, juror.seat, juror.unseat, checker.permit, person.unbind), which no earlier rules take.",
 	"ProposalPeople.proposed_by_person": "Its proposal.create carries a person signature by the proposer's principal's key that checks; under rules 7, its state's proposer_signed.",
-	"ProposalPeople.seats":              "Its seats whose principal had a person key bound when it opened: under rules 7, its state's person_seats. A seat bound later isn't one, though its signed vote shows its signature.",
+	"ProposalPeople.seats":              "Its seats whose principal had a person key bound when it opened: under rules 7, its state's person_seats, and a person.unbind's subject's seat when subject_seat is set. A seat bound later isn't one, though its signed vote shows its signature.",
+	"ProposalPeople.subject_seat":       "A person.unbind opened under rules 7 whose subject's own seat counts among seats, as its state's subject_seat says: the seat votes nothing, so the unbind needs two-thirds of all the seats, the subject's included. Left out otherwise.",
 	"ProposalPeople.yes":                "Of those seats, counted yes votes a person signed; 0 while the tally is hidden.",
 	"ProposalPeople.no":                 "Counted no votes a person signed; 0 while the tally is hidden.",
 	"ProposalPeople.abstain":            "Counted abstentions a person signed; 0 while the tally is hidden.",

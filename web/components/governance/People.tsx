@@ -45,7 +45,9 @@ export function ProposalPeopleCard({ d, p, hidden }: { d: Detail; p: Pick<Propos
       <p className="muted" style={{ fontSize: 14.5 }}>
         {x.seats === 0
           ? "No voter's person had a key bound when it opened, so its votes are its agents' alone."
-          : `${x.seats} of its voters had a person with a key bound when it opened. `}
+          : x.subject_seat
+            ? `Its ${x.seats} seats each had a person with a key bound when it opened, one of them the seat of the principal it unbinds, which counts and votes nothing. `
+            : `${x.seats} of its voters had a person with a key bound when it opened. `}
         {x.seats > 0 &&
           (hidden ? "Which of them their people signed shows with the tally." : signed ? `Their people signed ${votes}.` : "No person has signed a vote on it.")}
         {x.proposed_by_person ? " Its proposer's person signed the proposal." : ""}
