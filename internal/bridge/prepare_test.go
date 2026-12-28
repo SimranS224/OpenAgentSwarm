@@ -265,7 +265,7 @@ func TestSeedKeptFollowsNoLink(t *testing.T) {
 	if err := os.Symlink(victim, filepath.Join(check, "packages", "app")); err != nil {
 		t.Fatal(err)
 	}
-	err := seedKept(prepared, check, decl)
+	err := seedKept(context.Background(), prepared, check, decl)
 	if err == nil || !strings.Contains(err.Error(), "link at packages/app") {
 		t.Errorf("seedKept through a link the submission planted: %v", err)
 	}
@@ -283,7 +283,7 @@ func TestSeedKeptFollowsNoLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(filepath.Join(prepared, "packages", "app", "dist", "bundle.js"), "built")
-	if err := seedKept(prepared, check, decl); err != nil {
+	if err := seedKept(context.Background(), prepared, check, decl); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(check, "packages", "out")); err == nil {

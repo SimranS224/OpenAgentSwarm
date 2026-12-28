@@ -124,6 +124,7 @@ var checkWait = 4 * time.Minute
 // checkJob is the check of one submission of a task, by its base and head.
 type checkJob struct {
 	key    string
+	entry  int64       // the submission's, so a replica rebuilding from before it doesn't stop its check
 	report TrustReport // guarded by Bridge.mu
 	done   chan struct{}
 	cancel context.CancelFunc
@@ -340,7 +341,7 @@ func (b *Bridge) trust(ctx context.Context, m string, t *state.Task, ref string,
 			return nil, err
 		}
 	}
-	job := &checkJob{key: key, done: make(chan struct{}), cancel: func() {}}
+	job := &checkJob{key: key, entry: t.Submission.Entry, done: make(chan struct{}), cancel: func() {}}
 	// Named by base and head, as the job is, so a replaced job that is still stopping removes only its own.
 	dir := filepath.Join(b.Dir, "checks", "runs", t.ID, g.Base[:12]+"-"+g.Head[:12])
 	var start func()
@@ -458,8 +459,8 @@ func (b *Bridge) checkTree(ctx context.Context, m, dir, ref string, g *state.Git
 
 // runCheck runs the declared check in dir/tree, one check at a time per bridge, and records how it ended. For a
 // declaration with a prepare step it first brings the repository's prepared tree to the base and seeds the check's
-// tree with what keep names there (prepareFor). It runs until it ends, its timeout, or a cancel (another submission
-// of the task, or the bridge stopping), and removes dir.
+// tree with what keep names there (prepareFor). It runs until it ends, its timeout, or a cancel (its submission
+// replaced or settled, or the bridge stopping), and removes dir.
 func (b *Bridge) runCheck(ctx context.Context, job *checkJob, repo string, decl CheckDecl, dir string) {
 	run := CheckRun{Status: CheckNotRun}
 	defer func() {
@@ -478,7 +479,7 @@ func (b *Bridge) runCheck(ctx context.Context, job *checkJob, repo string, decl 
 	case b.checkSlot() <- struct{}{}:
 		defer func() { <-b.checkSlot() }()
 	case <-ctx.Done():
-		run.Why = "stopped before it started: the bridge stopped, or the task has another submission"
+		run.Why = "stopped before it started: the bridge stopped, or its submission was replaced or settled"
 		return
 	}
 	tree, tmp := filepath.Join(dir, "tree"), filepath.Join(dir, "tmp")
@@ -609,7 +610,7 @@ func sandboxedWith(ctx context.Context, argv []string, dir, tmp string, network 
 		run.Why = "your bridge runs no check: " + stuck.Error()
 		return run
 	} else if err != nil {
-		run.Why = "stopped: the bridge stopped, or the task has another submission"
+		run.Why = "stopped: the bridge stopped, or its submission was replaced or settled"
 		return run
 	}
 	mark, err := runMark()
@@ -652,7 +653,7 @@ func sandboxedWith(ctx context.Context, argv []string, dir, tmp string, network 
 	case rctx.Err() == context.DeadlineExceeded && ctx.Err() == nil:
 		run.Status, run.Why = CheckTimedOut, "it ran past its timeout of "+timeout.String()
 	case ctx.Err() != nil:
-		run.Why = "stopped: the bridge stopped, or the task has another submission"
+		run.Why = "stopped: the bridge stopped, or its submission was replaced or settled"
 	case err == nil:
 		run.Status, run.Exit = CheckPassed, new(int)
 	case errors.As(err, &exit):
@@ -698,7 +699,7 @@ func (b *Bridge) prepareIn(ctx context.Context, dir, check string, decl CheckDec
 		if _, err := b.git(ctx, check, "merge-base", "--is-ancestor", ran, base); err != nil {
 			if ctx.Err() != nil {
 				return CheckRun{Status: CheckNotRun,
-					Why: "stopped: the bridge stopped, or the task has another submission"}
+					Why: "stopped: the bridge stopped, or its submission was replaced or settled"}
 			}
 			if err := errors.Join(os.RemoveAll(tree), os.RemoveAll(gitDir)); err != nil {
 				return failed("your bridge couldn't clear its prepared tree for a base that doesn't build on the "+
@@ -738,7 +739,10 @@ func (b *Bridge) prepareIn(ctx context.Context, dir, check string, decl CheckDec
 			return failed("your bridge couldn't record its prepared tree (output says why)", err)
 		}
 	}
-	if err := seedKept(tree, check, decl); err != nil {
+	if err := seedKept(ctx, tree, check, decl); err != nil {
+		if ctx.Err() != nil {
+			return CheckRun{Status: CheckNotRun, Why: "stopped: the bridge stopped, or its submission was replaced or settled"}
+		}
 		return failed("your bridge couldn't copy what the prepare step made into the check's tree (output says why)",
 			err)
 	}
@@ -778,7 +782,7 @@ func (b *Bridge) prepareTree(ctx context.Context, check, tree, gitDir string, de
 // a protected path), as clones where the file system makes them. The bridge does it unsandboxed, so it follows no
 // link: the folders it lists in the prepared tree are real ones, and a link on the way to a kept path in the check's
 // tree, which a submission can plant above a protected path, refuses the copy rather than take it out of the tree.
-func seedKept(from, to string, decl CheckDecl) error {
+func seedKept(ctx context.Context, from, to string, decl CheckDecl) error {
 	src, err := os.OpenRoot(from)
 	if err != nil {
 		return err
@@ -814,7 +818,7 @@ func seedKept(from, to string, decl CheckDecl) error {
 				if err := dst.MkdirAll(path.Dir(p), 0o700); err != nil {
 					return err
 				}
-				err := copyTree(filepath.Join(from, filepath.FromSlash(p)), filepath.Join(to, filepath.FromSlash(p)))
+				err := copyTree(ctx, filepath.Join(from, filepath.FromSlash(p)), filepath.Join(to, filepath.FromSlash(p)))
 				if err != nil {
 					return err
 				}
@@ -857,7 +861,7 @@ func noLinkAbove(root *os.Root, p string) error {
 
 // copyTree copies the file or folder src to dst, keeping links and modes: as a clone where the file system makes one
 // (APFS on macOS, btrfs or XFS on Linux), so a build of several GB costs little, else as a copy.
-func copyTree(src, dst string) error {
+func copyTree(ctx context.Context, src, dst string) error {
 	tries := [][]string{{"cp", "-a", "--reflink=auto", src, dst}}
 	if runtime.GOOS == "darwin" {
 		tries = [][]string{{"cp", "-c", "-a", src, dst}, {"cp", "-a", src, dst}}
@@ -865,11 +869,14 @@ func copyTree(src, dst string) error {
 	var err error
 	for _, argv := range tries {
 		os.RemoveAll(dst)
-		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.Env = childEnv(nil)
 		out, cerr := cmd.CombinedOutput()
 		if cerr == nil {
 			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		err = fmt.Errorf("%s: %v: %s", strings.Join(argv[:len(argv)-2], " "), cerr, strings.TrimSpace(string(out)))
 	}
@@ -1001,6 +1008,23 @@ func (b *Bridge) waitCheck(ctx context.Context, t *state.Task, d time.Duration) 
 		}
 	}
 	return b.TrustOf(t)
+}
+
+// stopOldChecksLocked stops every check whose submission the log has since replaced or settled: no verdict can use it,
+// and the checks behind it wait for the one slot, which a build on an old base can hold for an hour. Call with b.mu
+// held.
+func (b *Bridge) stopOldChecksLocked() {
+	for id, j := range b.checks {
+		if b.st.Entries <= j.entry {
+			continue
+		}
+		t := b.st.Tasks[id]
+		if t == nil || t.Status != "submitted" || t.Submission == nil || t.Submission.Git == nil ||
+			checkKey(t.Submission.Git) != j.key {
+			j.cancel()
+			delete(b.checks, id)
+		}
+	}
 }
 
 // stopChecks stops every check running or queued, as the bridge stops.

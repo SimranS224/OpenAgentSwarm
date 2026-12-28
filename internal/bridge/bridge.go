@@ -1354,6 +1354,7 @@ func requeuedWhy(t *state.Task, me string) string {
 // noteEffect files inbox items. Called with b.mu held.
 func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 	me := b.cfg.Agent
+	b.stopOldChecksLocked()
 	add := func(why string, task string) {
 		b.fileLocked(note{index: index, task: task, why: why})
 	}

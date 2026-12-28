@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -467,7 +468,7 @@ func TestACheckThatHasntEndedHoldsTheAccept(t *testing.T) {
 	stopped := oldJob.report.Check
 	b.mu.Unlock()
 	<-b.checkSlot()
-	if stopped.Status != CheckNotRun || !strings.Contains(stopped.Why, "another submission") {
+	if stopped.Status != CheckNotRun || !strings.Contains(stopped.Why, "replaced or settled") {
 		t.Fatalf("the old submission's check: %+v", stopped)
 	}
 	if b.TrustOf(old) != nil || b.TrustOf(again) == nil {
@@ -589,5 +590,89 @@ func TestAReviewWaitsForItsCheck(t *testing.T) {
 		if woken := ok && strings.HasPrefix(why, "review t-1"); woken != c.woken {
 			t.Errorf("with its check %s, the review woke the agent: %v (%q)", c.status, woken, why)
 		}
+	}
+}
+
+// TestAnOldSubmissionsCheckGivesUpTheSlot: a check whose submission was replaced or settled stops at the entry that
+// did it, so the check queued behind it runs, though this member never fetched the task again. A replica rebuilding
+// from before the submission, whose state doesn't have it yet, stops nothing.
+func TestAnOldSubmissionsCheckGivesUpTheSlot(t *testing.T) {
+	noSandbox(t)
+	for name, end := range map[string]func(*state.Task){
+		"settled":  func(old *state.Task) { old.Status = "accepted" },
+		"rebase":   func(old *state.Task) { old.Status, old.Submission = "claimed", nil },
+		"replaced": func(old *state.Task) { old.Submission.Git.Base = strings.Repeat("1", 40) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := newCodeRepo(t, map[string]string{
+				CheckFile:    "command = [\"sh\", \"check.sh\"]\ntimeout = \"1m\"\nprotected = [\"check.sh\"]\n",
+				"check.sh":   "if [ -f slow ]; then exec sleep 50; fi\n",
+				"answer.txt": "42\n",
+			})
+			b := repo.reviewer()
+			ctx := context.Background()
+			slow := b.submitForTest("t-1", repo.change(map[string]*string{"slow": ptr("yes\n")}, "slow"))
+			if _, err := b.VerifyCode(ctx, slow); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; b.TrustOf(slow).Check.Status != CheckRunning; i++ {
+				if i == 400 {
+					t.Fatal("the first check never started")
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			next := b.submitForTest("t-2", repo.change(map[string]*string{"answer.txt": ptr("43\n")}, "next"))
+			if _, err := b.VerifyCode(ctx, next); err != nil {
+				t.Fatal(err)
+			}
+			tick := func(entries int64) {
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				b.st.Entries = entries
+				b.noteEffect(entries-1, proto.Message{}, state.Effect{Kind: "clock.tick", Author: "host"})
+			}
+			tick(200)
+			if s := b.TrustOf(slow); s == nil || s.Check.Status != CheckRunning {
+				t.Fatalf("a check still wanted was stopped: %+v", s)
+			}
+			b.mu.Lock()
+			whole := b.st.Tasks
+			b.st.Tasks = map[string]*state.Task{}
+			b.mu.Unlock()
+			tick(50)
+			b.mu.Lock()
+			kept := len(b.checks)
+			b.st.Tasks = whole
+			end(b.st.Tasks["t-1"])
+			b.mu.Unlock()
+			if kept != 2 {
+				t.Fatalf("a rebuild left %d checks, want 2", kept)
+			}
+			tick(201)
+			if tr := b.waitCheck(ctx, next, 20*time.Second); tr == nil || tr.Check.Status != CheckPassed {
+				t.Fatalf("the check behind it: %+v", tr)
+			}
+		})
+	}
+}
+
+// TestAStoppedCheckStopsItsCopy: the copy of what a prepare step made, which can take many minutes on a slow disk,
+// ends with its check rather than holding the slot until it's done.
+func TestAStoppedCheckStopsItsCopy(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "kept")
+	if err := os.WriteFile(src, []byte("built\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := copyTree(ctx, src, filepath.Join(t.TempDir(), "copy")); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	dst := filepath.Join(t.TempDir(), "copy")
+	if err := copyTree(ctx, src, dst); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a stopped copy: %v", err)
+	}
+	if _, err := os.Stat(dst); err == nil {
+		t.Fatal("a stopped copy left a file")
 	}
 }
