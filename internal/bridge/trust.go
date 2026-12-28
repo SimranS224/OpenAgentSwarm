@@ -710,14 +710,15 @@ func (b *Bridge) prepareIn(ctx context.Context, dir, check string, decl CheckDec
 	}
 	last, _ := os.ReadFile(marker)
 	ran, passed, _ := strings.Cut(strings.TrimSpace(string(last)), " ")
-	if ran != base || passed != "passed" {
-		furthest := ran // a bridge from before the file furthest only ever went forward
-		if raw, err := os.ReadFile(far); err == nil {
-			furthest = strings.TrimSpace(string(raw))
-		}
+	furthest := ran // a bridge from before the file furthest only ever went forward
+	if raw, err := os.ReadFile(far); err == nil {
+		furthest = strings.TrimSpace(string(raw))
+	}
+	undone := furthest != base && !notAfter(main, base, furthest) // main may be reset to the very base last prepared
+	if ran != base || passed != "passed" || undone {
 		if _, err := b.git(ctx, check, "merge-base", "--is-ancestor", furthest, base); err == nil {
 			furthest = base
-		} else if !notAfter(main, base, furthest) {
+		} else if undone {
 			if ctx.Err() != nil {
 				return CheckRun{Status: CheckNotRun,
 					Why: "stopped: the bridge stopped, or its submission was replaced or settled"}
