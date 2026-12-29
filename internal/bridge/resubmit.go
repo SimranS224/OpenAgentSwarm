@@ -259,14 +259,18 @@ func (b *Bridge) rebaseChange(ctx context.Context, t *state.Task, r state.Repo) 
 	if _, err := b.git(ctx, m, "fetch", "-q", "--no-tags", file, "+refs/heads/oas-submit:"+ref); err != nil {
 		return "", "", &unmergeable{"its bundle isn't one swarm_submit_code makes: " + err.Error()}
 	}
-	if got, _ := b.git(ctx, m, "rev-parse", ref); got != g.Head {
+	if got, err := b.git(ctx, m, "rev-parse", ref); err != nil {
+		return "", "", err
+	} else if got != g.Head {
 		return "", "", &unmergeable{"its bundle's tip isn't the head it names"}
 	}
 	one := g.Head
 	if g.Base != "" {
 		one += " " + g.Base
 	}
-	if parents, _ := b.git(ctx, m, "rev-list", "--parents", "-n", "1", g.Head); parents != one {
+	if parents, err := b.git(ctx, m, "rev-list", "--parents", "-n", "1", g.Head); err != nil {
+		return "", "", err
+	} else if parents != one {
 		return "", "", &unmergeable{"it isn't one commit on the head it was built on"}
 	}
 	var merged []string
@@ -284,7 +288,9 @@ func (b *Bridge) rebaseChange(ctx context.Context, t *state.Task, r state.Repo) 
 	if conflict {
 		return "", "", &unmergeable{"the new head changed the same lines in " + strings.Join(merged, ", ")}
 	}
-	if same, _ := b.git(ctx, m, "rev-parse", r.Head+"^{tree}"); same == merged[0] {
+	if same, err := b.git(ctx, m, "rev-parse", r.Head+"^{tree}"); err != nil {
+		return "", "", err
+	} else if same == merged[0] {
 		return "", "", &unmergeable{"the new head already holds the change"}
 	}
 	msg, err := b.gitIO(ctx, m, nil, nil, "log", "-1", "--format=%B", g.Head)

@@ -508,7 +508,10 @@ func (b *Bridge) RepoSync(ctx context.Context, name, task string) (SyncResult, e
 			return res, err
 		}
 	}
-	dirty, _ := b.git(ctx, wt, "status", "--porcelain")
+	dirty, err := b.git(ctx, wt, "status", "--porcelain")
+	if err != nil {
+		return res, err
+	}
 	if dirty == "" && b.isAncestor(ctx, wt, cur, r.Head) {
 		_, err = b.git(ctx, wt, "merge", "-q", "--ff-only", "refs/remotes/origin/main")
 		if err == nil && id != "" {
@@ -584,7 +587,9 @@ func (b *Bridge) switchTo(ctx context.Context, wt, branch, base string) error {
 		}
 	}
 	stashed := false
-	if dirty, _ := b.git(ctx, wt, "status", "--porcelain"); dirty != "" {
+	if dirty, err := b.git(ctx, wt, "status", "--porcelain"); err != nil {
+		return err
+	} else if dirty != "" {
 		if _, err := b.git(ctx, wt, "rev-parse", "-q", "--verify", "HEAD"); err == nil {
 			if _, err := b.git(ctx, wt, "stash", "push", "-q", "-u"); err != nil {
 				return err
@@ -909,7 +914,9 @@ func (b *Bridge) SubmitCode(ctx context.Context, taskID, summary string) (Result
 		subject = t.Title
 	}
 	subject = clip(subject, 200)
-	if dirty, _ := b.git(ctx, wt, "status", "--porcelain"); dirty != "" {
+	if dirty, err := b.git(ctx, wt, "status", "--porcelain"); err != nil {
+		return Result{}, err
+	} else if dirty != "" {
 		if _, err := b.git(ctx, wt, "add", "-A"); err != nil {
 			return Result{}, err
 		}
@@ -956,7 +963,9 @@ func (b *Bridge) SubmitCode(ctx context.Context, taskID, summary string) (Result
 				"origin/main`, resolve the conflicts, commit, and submit again.", strings.Join(out, ", "), wt)
 		}
 		tree = out[0]
-		if same, _ := b.git(ctx, wt, "rev-parse", r.Head+"^{tree}"); same == tree {
+		if same, err := b.git(ctx, wt, "rev-parse", r.Head+"^{tree}"); err != nil {
+			return Result{}, err
+		} else if same == tree {
 			return Result{}, errors.New("your change makes no difference to the current head")
 		}
 	} else if tree == emptyTree {
@@ -1146,7 +1155,13 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 		rev.Problems = append(rev.Problems, "the bundle doesn't apply to the repository: "+err.Error())
 		return rev, nil
 	}
-	if got, _ := b.git(ctx, m, "rev-parse", ref); got != g.Head {
+	// named is whether the submission's head and base are the bundle's. Git fails to read a range that names a commit
+	// that isn't there, which is its author's fault; any other failure is this machine's, and no verdict on the change.
+	named := true
+	if got, err := b.git(ctx, m, "rev-parse", ref); err != nil {
+		return rev, err
+	} else if got != g.Head {
+		named = false
 		rev.Problems = append(rev.Problems, fmt.Sprintf("the bundle's tip is %s, the submission says %s", got, g.Head))
 	}
 	switch {
@@ -1161,14 +1176,20 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 	rng := g.Head
 	if g.Base != "" {
 		if !b.isAncestor(ctx, m, g.Base, g.Head) {
+			named = false
 			rev.Problems = append(rev.Problems, "its head doesn't build on its base")
 		}
 		rng = g.Base + ".." + g.Head
 	}
-	if merges, _ := b.git(ctx, m, "rev-list", "--merges", rng); merges != "" {
+	if merges, err := b.git(ctx, m, "rev-list", "--merges", rng); err != nil && named {
+		return rev, err
+	} else if merges != "" {
 		rev.Problems = append(rev.Problems, "it contains merge commits")
 	}
-	log, _ := b.git(ctx, m, "log", "--format=%H%x1f%(trailers:only,unfold)%x1e", rng)
+	log, err := b.git(ctx, m, "log", "--format=%H%x1f%(trailers:only,unfold)%x1e", rng)
+	if err != nil && named {
+		return rev, err
+	}
 	claim := fmt.Sprintf("%s/%d", b.cfg.SwarmID, t.Claim)
 	retracts := b.retracts(t.ID)
 	for _, rec := range strings.Split(log, "\x1e") {
