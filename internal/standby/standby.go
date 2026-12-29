@@ -683,7 +683,7 @@ func (s *Standby) importSwarm(ctx context.Context, c *copyOf, cert bridge.ExitCe
 	if err := proto.Sign(&m, proto.Meta{Swarm: x.Swarm, Author: s.Name, N: 1}, s.key); err != nil {
 		return err
 	}
-	_, err = s.Host.Import(ctx, handle, c.b.EntriesUpTo(x.BaseSize), m)
+	_, err = s.Host.Import(ctx, handle, c.b.EntriesUpTo(x.BaseSize), c.b.TicksChecked(x.BaseSize), m)
 	return err
 }
 

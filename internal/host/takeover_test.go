@@ -140,7 +140,7 @@ func TestATakeoverTicksUpToDrandBeforeItServes(t *testing.T) {
 			}
 		}
 	})
-	ns, err := nh.Import(context.Background(), "takeover", carried, exit)
+	ns, err := nh.Import(context.Background(), "takeover", carried, 0, exit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,6 +166,39 @@ func TestATakeoverTicksUpToDrandBeforeItServes(t *testing.T) {
 	if len(rounds) < 2 || rounds[0] != closes || rounds[len(rounds)-1] != 2000 || ns.st.Round != 2000 {
 		t.Fatalf("the new host's ticks before it serves the swarm are at %v (its round %d), want the window's close "+
 			"at %d first and drand's latest, 2000, last", rounds, ns.st.Round, closes)
+	}
+
+	// A standby whose own copy checked the ticks doesn't check them again, and takes the swarm over as it would have.
+	again, err := New(Config{Dir: t.TempDir(), Name: "standby.example", URL: sb.URL, Key: sbKey, DrandURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	as, err := again.Import(context.Background(), "takeover", carried, base-1, exit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each host's first tick names the state it took over; the ticks themselves are its own.
+	first := func(s *Swarm) (root string) {
+		e, err := s.entry(base + 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m proto.Message
+		if err := json.Unmarshal(e.Message, &m); err != nil {
+			t.Fatal(err)
+		}
+		a, _ := m.Action()
+		var tick struct {
+			Root string `json:"root"`
+		}
+		if err := a.Decode(&tick); err != nil {
+			t.Fatal(err)
+		}
+		return tick.Root
+	}
+	if got, want := first(as), first(ns); got != want || want == "" || as.st.Round != ns.st.Round {
+		t.Fatalf("taken over with the ticks as checked, the swarm's state is %s at round %d, want %s at %d", got,
+			as.st.Round, want, ns.st.Round)
 	}
 }
 
@@ -250,7 +283,7 @@ func TestATakeoverAfterItsTermTicksBeforeEndingIt(t *testing.T) {
 				return
 			}
 		}
-	}, exit)
+	}, 0, exit)
 	if err != nil {
 		t.Fatal(err)
 	}

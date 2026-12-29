@@ -120,7 +120,7 @@ func TestAReplayThatComesOutOtherwiseChecksEveryTick(t *testing.T) {
 	if s.h.ticksChecked(s.dir, s.log) == 0 {
 		t.Fatal("the file has no tick taken as checked")
 	}
-	if _, refused, err := s.h.replay(s.Handle, s.dir, s.log, s.log.Size()/2); err != nil || !refused {
+	if _, refused, err := s.h.replayFrom(s.Handle, s.dir, s.log, s.log.Size()/2); err != nil || !refused {
 		t.Fatalf("a replay that took the tick came to the same state (refused %v, %v)", refused, err)
 	}
 	again, err := New(s.h.cfg)
