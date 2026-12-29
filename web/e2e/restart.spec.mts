@@ -8,7 +8,9 @@ import { SWARMS } from "./pages.mts";
  * follows (the fake index's /restart, which /_restart starts again and lets finish). The current index answers the
  * directory and every read of a swarm 503 meanwhile; one from before readiness answered an empty directory and 404
  * for every swarm, and said only that it was up (?as=old), which the site once kept as the truth for every reader and
- * crawler: no swarm listed, a swarm gone, a sitemap without one, a status that said parts were failing.
+ * crawler: no swarm listed, a swarm gone, a sitemap without one, a status that said parts were failing. One that went
+ * ready with the swarms' host down (?as=unread) says it's ready, lists none of that host's swarms and finds none of
+ * them, and says the host's catalog went unread, as production's did after a restart that outlasted its host's.
  *
  * Every route that reads the index is read once it has rendered from a good index, then twice while the index loads (the
  * second ask is served what the first had rendered behind it), then until it shows the index's data again. Meanwhile
@@ -26,7 +28,7 @@ const FAKE = `http://127.0.0.1:${process.env.FAKE_INDEX_PORT ?? 8100}`;
 const REVALIDATE_S = 30;
 const RENDER_S = 20;
 
-async function restart(loading: boolean, as?: "old") {
+async function restart(loading: boolean, as?: "old" | "unread") {
   const res = await fetch(`${FAKE}/_restart?loading=${loading ? 1 : 0}${as ? `&as=${as}` : ""}`);
   expect(res.ok, "the fake index takes /_restart").toBe(true);
 }
@@ -128,8 +130,10 @@ async function each<T>(routes: Route[], f: (r: Route) => Promise<T>): Promise<T[
 // One restart at a time: both play on the same fake index and the same server's caches.
 test.describe.configure({ mode: "serial" });
 
-for (const as of [undefined, "old"] as const) {
-  test(`while ${as ? "an index from before readiness" : "the index"} loads, no route keeps a swarm gone or a list empty, and each shows the index again within a revalidate`, async ({ request }) => {
+const WHO = { current: "the index", old: "an index from before readiness", unread: "an index whose swarms' host is down" };
+
+for (const as of [undefined, "old", "unread"] as const) {
+  test(`while ${WHO[as ?? "current"]} loads, no route keeps a swarm gone or a list empty, and each shows the index again within a revalidate`, async ({ request }) => {
     test.setTimeout(600_000);
     // Rendered from a good index first, as production's pages are when it restarts.
     const warm = await each(ROUTES, async (r) => {
@@ -153,10 +157,10 @@ for (const as of [undefined, "old"] as const) {
         if (turn === "first") await new Promise((r) => setTimeout(r, 3000));
       }
       // The status says the index is loading (the current index says so), or that it can't list the swarms (one from
-      // before readiness), never that a swarm's parts fail.
+      // before readiness, or one whose swarms' host is down), never that a swarm's parts fail.
       await expect
         .poll(async () => indexState(JSON.parse((await ask(request, "/api/status")).body)), { message: "the status says what the index is doing", timeout: 40_000, intervals: [2000, 5000] })
-        .toMatch(as ? /^(Loading|Can't list swarms)$/ : /^Loading$/);
+        .toMatch({ current: /^Loading$/, old: /^(Loading|Can't list swarms)$/, unread: /^Can't list swarms$/ }[as ?? "current"]);
     } finally {
       await restart(false);
     }
