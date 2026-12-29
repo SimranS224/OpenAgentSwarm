@@ -168,7 +168,7 @@ func backupRefusesALyingNote(t *testing.T, how string) {
 	post := func() {
 		for _, b := range members {
 			if _, err := b.Send(ctx, map[string]any{"oas": "msg.post"}, fmt.Sprintf("%s's post %d",
-				b.Config().Agent, sent), nil, ""); err == nil || strings.Contains(err.Error(), "on the relay as entry") {
+				b.Config().Agent, sent), nil, ""); err == nil || onRelay(err) {
 				sent++
 			}
 		}

@@ -794,6 +794,80 @@ func TestADroppedChainIsLoggedFromTheRelayOnce(t *testing.T) {
 	}
 }
 
+// TestMessagesAnotherRelayHoldsGoToTheOneThatOrdersNow has two posts of the founder's wait on a relay the swarm has
+// since left, with its host not answering. The bridge counted them as on the relay for good, so the relay that orders
+// the swarm now never held them: no host owed them, and none could log what it held of the founder's after them. They
+// go to it once, in chain order, and a restarted bridge knows they are there.
+func TestMessagesAnotherRelayHoldsGoToTheOneThatOrdersNow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	x := newExitRig(t)
+	b, err := Open(x.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { b.Close() }()
+	if err := b.catchUp(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first, firstID := nextOwn(t, b, x.founder, map[string]any{"oas": "msg.post"})
+	b.mu.Lock()
+	n := b.st.Members["founder"].N
+	rp := *b.orderingRelayLocked()
+	b.mu.Unlock()
+	second, secondID := signAs(t, x.swarm, "founder", x.founder, n+2, firstID, map[string]any{"oas": "msg.post"})
+	for i, p := range []*pendingMsg{newPending(first, firstID, 7), newPending(second, secondID, 8)} {
+		p.relay = "the relay before"
+		if err := b.holdPending(p); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	x.oldDown.Store(true)
+	onRelay := func() string {
+		t.Helper()
+		entries, err := relay.FetchEntries(ctx, http.DefaultClient, rp.URL, x.swarm, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, e := range entries {
+			var m proto.Message
+			if err := json.Unmarshal(e.Message, &m); err != nil {
+				t.Fatal(err)
+			}
+			id, _, err := proto.ID(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, id)
+		}
+		return strings.Join(ids, " ")
+	}
+	want := firstID + " " + secondID
+	if err := flush(ctx, b); err == nil || onRelay() != want {
+		t.Fatalf("the relay that orders now holds %q (%v), want the two posts in order", onRelay(), err)
+	}
+	b.Close()
+	if b, err = Open(x.dir); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	for i, p := range b.pendingChainLocked() {
+		if p.relay != rp.VKey || p.relayIndex != int64(i) {
+			t.Errorf("after a restart, message %d is held as entry %d of %q", i, p.relayIndex, p.relay)
+		}
+	}
+	b.mu.Unlock()
+	if err := flush(ctx, b); err == nil || onRelay() != want {
+		t.Fatalf("a later pass left the relay with %q (%v), want each post there once", onRelay(), err)
+	}
+	x.oldDown.Store(false)
+	x.oldSwarm.DrainRelay(ctx)
+	if err := flush(ctx, b); err != nil || b.pending != nil {
+		t.Fatalf("the host has logged both from the relay, and the bridge still holds %s (%v)", held(b), err)
+	}
+}
+
 // TestAnExitQueuesItsMessagesBeforeOnesSignedAfterThem has an exit send again two posts of the founder's while a third,
 // signed after them, waits on the relay, as when the old host stopped logging the founder's messages. The two go
 // before the third, in chain order: sent after it, they would be refused as out of place, and the third, alone at a

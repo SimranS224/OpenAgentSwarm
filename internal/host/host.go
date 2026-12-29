@@ -781,11 +781,18 @@ func (s *Swarm) tick(ctx context.Context, force bool, by uint64) error {
 	s.mu.Lock()
 	at := s.st.TickRound(b.Round)
 	ends := s.st.EndsTerm(at)
+	need = need && (faultNoTick == nil || !faultNoTick(s))
+	if ends && need && s.st.Round < s.st.TermRound {
+		// The term was over before its first tick, as after a slow takeover. Ending it without one leaves the clock
+		// where the host before left it, and with every takeover slower than a term no window would ever close.
+		end, _ := s.st.TermEnd()
+		at, ends = end-1, false
+	}
 	s.mu.Unlock()
 	if ends {
 		return s.endTerm(ctx, b)
 	}
-	if !need || (faultNoTick != nil && faultNoTick(s)) {
+	if !need {
 		return nil
 	}
 	if at < b.Round {

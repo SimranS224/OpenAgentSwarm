@@ -182,7 +182,7 @@ func replacesALostRelay(t *testing.T, witnessed bool) {
 	post := func() {
 		for _, b := range []*bridge.Bridge{fb, alice} {
 			if _, err := b.Send(ctx, map[string]any{"oas": "msg.post"}, fmt.Sprintf("%s's post %d",
-				b.Config().Agent, sent), nil, ""); err == nil || strings.Contains(err.Error(), "on the relay as entry") {
+				b.Config().Agent, sent), nil, ""); err == nil || onRelay(err) {
 				sent++
 			}
 		}
@@ -305,9 +305,14 @@ func TestCommitteeRelayJoinsAtALaterTenure(t *testing.T) {
 		t.Fatalf("relay-3 took the swarm up from a note of tenure %d and follows tenure %d; it switched at tenure %d",
 			noteTenure(t, f.Pedigree[1]), noteTenure(t, f.Note), at)
 	}
-	waitFor(t, "every post on both replicas", func() bool {
-		return fb.State().Messages >= int64(sent) && alice.State().Messages >= int64(sent)
-	})
+	// A post the last handoff held lands at a later takeover, which a busy machine takes many seconds to finish.
+	for end := time.Now().Add(60 * time.Second); min(fb.State().Messages, alice.State().Messages) < int64(sent); {
+		if time.Now().After(end) {
+			t.Fatalf("a minute after the last of %d posts, the founder's replica has %d and alice's %d", sent,
+				fb.State().Messages, alice.State().Messages)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	for _, b := range []*bridge.Bridge{fb, alice} {
 		for _, a := range alarms(b) {
 			if strings.Contains(a, "CENSORED") || strings.Contains(a, "FORK") || strings.Contains(a, "breaks the rules") ||

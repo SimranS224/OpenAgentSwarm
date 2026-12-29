@@ -169,6 +169,12 @@ func hostOf(b *bridge.Bridge) string {
 	return u[:strings.LastIndex(u, "/s/")]
 }
 
+// onRelay reports whether err says the message just sent is on the relay, which the next host logs it from. A bridge
+// that refuses a message because an earlier one still waits says "it is on the relay" of that one, and never sent this.
+func onRelay(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "It is on the relay as entry")
+}
+
 // sendThrough sends action as b's member until the host logs it or the relay holds it, as during a handoff, when the
 // next host logs it from there; again while the bridge waits on an earlier one.
 func sendThrough(t *testing.T, ctx context.Context, b *bridge.Bridge, action map[string]any, text string) bridge.Result {
@@ -176,7 +182,7 @@ func sendThrough(t *testing.T, ctx context.Context, b *bridge.Bridge, action map
 	var last error
 	for i := 0; i < 400; i++ {
 		res, err := b.Send(ctx, action, text, nil, "")
-		if err == nil || strings.Contains(err.Error(), "on the relay as entry") {
+		if err == nil || onRelay(err) {
 			return res
 		}
 		last = err

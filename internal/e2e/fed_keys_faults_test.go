@@ -101,12 +101,7 @@ func TestChaosFederationParentKeysWithoutAHandover(t *testing.T) {
 			"force": true}, &res); err != nil {
 			t.Fatal(err)
 		}
-		for name, b := range parents {
-			if _, err := b.Send(ctx, map[string]any{"oas": "vote.cast", "proposal": state.ShortID("p-", res.ID),
-				"choice": "yes"}, "", nil, ""); err != nil {
-				t.Fatalf("%s's vote: %v", name, err)
-			}
-		}
+		voteYes(t, ctx, parents, state.ShortID("p-", res.ID))
 	}
 	value, _ := json.Marshal(map[string]any{"genesis": genesis})
 	pass("child.create", string(value))
