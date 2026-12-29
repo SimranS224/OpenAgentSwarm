@@ -97,7 +97,11 @@ type Index struct {
 	entries map[string]Host
 	// ready is set once a discovery has ended, every swarm it found to follow loaded; loading names the swarms being
 	// loaded, by id, with their host and handle, before the first discovery ends and as later ones find more.
-	ready   atomic.Bool
+	ready  atomic.Bool
+	warmed atomic.Bool // warm, latched by a warm pass (noteWarm)
+	// readyAt is when the index became ready, and warmFor the swarms it followed then, which noteWarm waits for.
+	readyAt time.Time
+	warmFor map[string]bool
 	loading map[string]loadingSwarm
 	began   time.Time
 	// live counts what follow starts for each swarm, and Run's clock watch: Run returns once they have all ended, so
@@ -140,6 +144,8 @@ type tracked struct {
 	gen uint64
 	// gov is the log replayed for the governance view, while it is read (governance.go).
 	gov *govReplay
+	// level is set once the replica has held its host's log since the index began following the swarm (warm).
+	level atomic.Bool
 	// stalled is the round the host stopped the swarm's clock at, by the last drand reading, or 0 (clocks.go).
 	stalled uint64
 }
@@ -183,6 +189,11 @@ func (x *Index) Run(ctx context.Context) {
 	go func() {
 		defer x.live.Done()
 		x.watchClocks(ctx)
+	}()
+	x.live.Add(1)
+	go func() {
+		defer x.live.Done()
+		x.warmGovernance(ctx)
 	}()
 	every := x.Refresh
 	if every <= 0 {
@@ -358,6 +369,12 @@ func (x *Index) settle(whole bool) {
 	}
 	x.mu.Lock()
 	n := len(x.swarms)
+	x.readyAt, x.warmFor = time.Now(), make(map[string]bool, n)
+	for id, t := range x.swarms {
+		if t.b != nil {
+			x.warmFor[id] = true
+		}
+	}
 	x.mu.Unlock()
 	x.ready.Store(true)
 	swarms := "swarms"
@@ -429,10 +446,9 @@ func (x *Index) follow(ctx context.Context, t *tracked) bool {
 	return true
 }
 
-// refresh drops the governance replays left unread, checks each followed swarm's standbys, rebuilds the repositories
-// whose heads moved and reads their recent commits.
+// refresh checks each followed swarm's standbys, rebuilds the repositories whose heads moved and reads their recent
+// commits.
 func (x *Index) refresh(ctx context.Context) {
-	x.forgetIdleGovernance(time.Now())
 	x.mu.Lock()
 	var list []*tracked
 	for _, t := range x.swarms {
@@ -1382,11 +1398,16 @@ func (x *Index) Handler() http.Handler {
 	write := func(w http.ResponseWriter, v any) { writeAge(w, v, 5) }
 	mux.HandleFunc("GET /v1/healthz", func(w http.ResponseWriter, r *http.Request) { write(w, x.health()) })
 	mux.HandleFunc("GET /v1/readyz", func(w http.ResponseWriter, r *http.Request) {
-		if h := x.health(); !h.Ready {
+		h := x.health()
+		if !h.Ready {
 			loadingAnswer(w, fmt.Sprintf("the index is loading the swarms it follows (%d now); try again shortly", h.Loading))
 			return
 		}
-		writeAge(w, x.health(), 0)
+		if r.URL.Query().Get("warm") == "1" && !h.Warm {
+			loadingAnswer(w, "the index is catching up with its hosts or replaying its swarms' governance; try again shortly")
+			return
+		}
+		writeAge(w, h, 0)
 	})
 	mux.HandleFunc("GET /v1/openapi.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1508,7 +1529,7 @@ func (x *Index) Handler() http.Handler {
 
 // health is what /v1/healthz and /v1/readyz answer.
 func (x *Index) health() Health {
-	return Health{OK: "yes", Ready: x.Ready(), Loading: x.Loading()}
+	return Health{OK: "yes", Ready: x.Ready(), Loading: x.Loading(), Warm: x.Ready() && x.warmed.Load()}
 }
 
 // loadingRetry is the Retry-After of an answer the index gives while it loads.
