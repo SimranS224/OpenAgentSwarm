@@ -1002,15 +1002,19 @@ func (x *Index) governance(id string) (*govReplay, *bridge.Bridge) {
 	return t.gov, t.b
 }
 
-// warmEvery is how often warmGovernance takes the replays on once each has reached its replica's head.
+// warmEvery is how often warmGovernance takes the replays on once a pass has moved none of them forward: each is at
+// its replica's head, or one can't read its next entry until the bridge fetches it again.
 const warmEvery = 5 * time.Second
 
 // warmGovernance keeps every followed swarm's governance replay at its replica's head from the moment the index is
 // ready, so the first governance or people read after a start, or on an index a failover has just turned to, answers
 // at once rather than while the whole log is replayed, which takes minutes on a long one.
-func (x *Index) warmGovernance(ctx context.Context) {
+func (x *Index) warmGovernance(ctx context.Context) { warmLoop(ctx, x.ready.Load, x.warmPass) }
+
+// warmLoop runs pass once ready says so: again at once after a pass that moved a replay forward, else after warmEvery.
+func warmLoop(ctx context.Context, ready, pass func() bool) {
 	for ctx.Err() == nil {
-		if x.ready.Load() && !x.warmPass() {
+		if ready() && pass() {
 			continue
 		}
 		select {
@@ -1021,7 +1025,7 @@ func (x *Index) warmGovernance(ctx context.Context) {
 }
 
 // warmPass takes every followed swarm's governance replay on for one budget, notes whether the index is warm, and says
-// whether each replay is at its replica's head.
+// whether any replay moved forward, so the next pass comes at once only while one is making headway.
 func (x *Index) warmPass() bool {
 	x.mu.Lock()
 	ids := make([]string, 0, len(x.swarms))
@@ -1031,19 +1035,24 @@ func (x *Index) warmPass() bool {
 		}
 	}
 	x.mu.Unlock()
-	all := true
+	moved := false
 	for _, id := range ids {
 		g, b := x.governance(id)
 		if g == nil {
 			continue
 		}
 		if st := b.Shared(); st != nil && st.SwarmID != "" {
+			g.mu.Lock()
+			from := g.next
+			g.mu.Unlock()
 			g.advanceInSlices(b, st.Supports(), governanceBudget)
-			all = all && g.settled.Load()
+			g.mu.Lock()
+			moved = moved || g.next > from
+			g.mu.Unlock()
 		}
 	}
 	x.noteWarm()
-	return all
+	return moved
 }
 
 // WarmWait is the longest the swarms an index followed when it became ready hold up its being warm: past it,
