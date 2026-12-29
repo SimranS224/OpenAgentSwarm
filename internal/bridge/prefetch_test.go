@@ -50,13 +50,13 @@ func TestPrefetchStartsWhereRules4Do(t *testing.T) {
 	}
 	stop, done := make(chan struct{}), make(chan struct{})
 	close(stop)
-	prefetchTicks(path, &at, stop) // returns, with the replay never reaching rules 4
+	prefetchTicks(path, &at, 0, stop) // returns, with the replay never reaching rules 4
 	if n := remembered(); n != 0 {
 		t.Fatalf("%d ticks verified before the replay reached rules 4", n)
 	}
 
 	at.at(first+10, g.st)
-	go func() { defer close(done); prefetchTicks(path, &at, make(chan struct{})) }()
+	go func() { defer close(done); prefetchTicks(path, &at, 0, make(chan struct{})) }()
 	<-done
 	if n := remembered(); n != 30 {
 		t.Fatalf("%d ticks verified, want the 30 from the replay's entry on", n)
