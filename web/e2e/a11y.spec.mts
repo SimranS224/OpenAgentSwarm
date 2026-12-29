@@ -158,6 +158,8 @@ test.describe("focus", () => {
    * one that takes focus out of sight or under the bars at the top of the window. */
   async function walk(page: Page, stops: number) {
     await page.addStyleTag({ content: "*, *::before, *::after { transition: none !important; }" });
+    // A check still running, as a log entry's proof, grows when it ends and moves what is below it.
+    await expect(page.locator('[aria-busy="true"]'), "nothing is still loading").toHaveCount(0);
     await page.evaluate(() => {
       const look = (el: Element) => {
         const parts: string[] = [];
