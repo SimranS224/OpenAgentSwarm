@@ -267,21 +267,12 @@ func (h *Host) load(handle string) (*Swarm, error) {
 		return nil, nil
 	}
 	start := time.Now()
-	skip := h.ticksChecked(dir, l)
-	s, refused, err := h.replay(handle, dir, l, skip)
-	if err == nil && refused && skip > 0 {
-		log.Printf("swarm %s: its log doesn't replay as it did when this host checked it; checking every tick", handle)
-		skip = 0
-		s, refused, err = h.replay(handle, dir, l, 0)
-	}
+	s, err := h.replay(handle, dir, l, h.ticksChecked(dir, l), start)
 	if err != nil {
 		l.Close()
 		return nil, err
 	}
-	log.Printf("swarm %s: replayed %d entries in %s, taking the ticks of the first %d as checked before", handle,
-		l.Size(), time.Since(start).Round(time.Millisecond), skip)
-	if refused {
-		s.checked = -1
+	if s.checked < 0 {
 		os.Remove(filepath.Join(dir, checkedFile))
 	} else {
 		s.saveChecked()
@@ -292,9 +283,30 @@ func (h *Host) load(handle string) (*Swarm, error) {
 	return s, nil
 }
 
-// replay applies a swarm's log to an empty replica, taking the ticks among its first skip entries as checked, and says
+// replay applies a swarm's log, whose folder is dir, to an empty replica, taking the ticks among its first skip entries
+// as checked, or none of them if the log then comes out otherwise than the later ticks say. The swarm's checked is -1
+// if the rules refused an entry.
+func (h *Host) replay(handle, dir string, l *tlog.Log, skip int64, start time.Time) (*Swarm, error) {
+	s, refused, err := h.replayFrom(handle, dir, l, skip)
+	if err == nil && refused && skip > 0 {
+		log.Printf("swarm %s: its log doesn't replay as it did when it was checked; checking every tick", handle)
+		skip = 0
+		s, refused, err = h.replayFrom(handle, dir, l, 0)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if refused {
+		s.checked = -1
+	}
+	log.Printf("swarm %s: replayed %d entries in %s, taking the ticks of the first %d as checked before", handle,
+		l.Size(), time.Since(start).Round(time.Millisecond), skip)
+	return s, nil
+}
+
+// replayFrom applies a swarm's log to an empty replica, taking the ticks among its first skip entries as checked, and says
 // whether the rules refused an entry. With skip set it stops at the first one refused: its state isn't to be used.
-func (h *Host) replay(handle, dir string, l *tlog.Log, skip int64) (s *Swarm, refused bool, err error) {
+func (h *Host) replayFrom(handle, dir string, l *tlog.Log, skip int64) (s *Swarm, refused bool, err error) {
 	s = &Swarm{Handle: handle, dir: dir, log: l, st: h.newState(), subs: map[chan int64]bool{},
 		rate: map[string][]time.Time{}, cosigned: map[int64][]byte{}, h: h}
 	s.st.TicksChecked(skip)
@@ -340,7 +352,9 @@ func (h *Host) replay(handle, dir string, l *tlog.Log, skip int64) (s *Swarm, re
 // host stopped partway never comes back serving part of the log without the certificate. Its waits on the relay and
 // drand end with ctx: an import that hasn't read the relay yet takes nothing over, and one past it goes on without
 // ticking up to drand. So a standby that stops isn't held up by a takeover in flight; it starts it again when it runs.
-func (h *Host) Import(ctx context.Context, handle string, entries iter.Seq2[Entry, error],
+// checked is how many of the first entries this machine has applied already with every check, short of the latest
+// ticks (bridge.TicksChecked): the ticks among them aren't checked again. 0 has every one checked.
+func (h *Host) Import(ctx context.Context, handle string, entries iter.Seq2[Entry, error], checked int64,
 	exit proto.Message) (*Swarm, error) {
 	if !handleRe.MatchString(handle) {
 		return nil, fmt.Errorf("bad handle %q", handle)
@@ -364,8 +378,6 @@ func (h *Host) Import(ctx context.Context, handle string, entries iter.Seq2[Entr
 	if err != nil {
 		return nil, err
 	}
-	s := &Swarm{Handle: handle, dir: stage, log: l, st: h.newState(), subs: map[chan int64]bool{},
-		rate: map[string][]time.Time{}, cosigned: map[int64][]byte{}, h: h}
 	msgs := stageMsgs(filepath.Join(stage, "msgs"))
 	fail := func(err error) (*Swarm, error) {
 		msgs.wait()
@@ -373,6 +385,7 @@ func (h *Host) Import(ctx context.Context, handle string, entries iter.Seq2[Entr
 		os.RemoveAll(stage)
 		return nil, err
 	}
+	start := time.Now()
 	var n int64
 	for e, err := range entries {
 		if err != nil {
@@ -382,18 +395,9 @@ func (h *Host) Import(ctx context.Context, handle string, entries iter.Seq2[Entr
 		if e.Index != n || "sha256:"+hex.EncodeToString(leaf) != e.ID {
 			return fail(fmt.Errorf("entry %d doesn't match its id", n))
 		}
-		var m proto.Message
-		if err := json.Unmarshal(e.Message, &m); err != nil {
-			return fail(err)
-		}
 		msgs.write(leaf, e.Message)
 		if _, err := l.Stage(leaf); err != nil {
 			return fail(err)
-		}
-		if eff, err := s.st.Apply(n, e.ID, m); err != nil {
-			s.checked = -1
-		} else if eff.Kind == "host.exit" {
-			s.exits = append(s.exits, n)
 		}
 		n++
 	}
@@ -404,6 +408,11 @@ func (h *Host) Import(ctx context.Context, handle string, entries iter.Seq2[Entr
 		return fail(errors.New("the copy doesn't match the base's root"))
 	}
 	if err := errors.Join(msgs.wait(), l.Sync()); err != nil {
+		return fail(err)
+	}
+	log.Printf("swarm %s: stored the %d entries carried over in %s", handle, n, time.Since(start).Round(time.Millisecond))
+	s, err := h.replay(handle, stage, l, checked, time.Now())
+	if err != nil {
 		return fail(err)
 	}
 	s.ID = s.st.SwarmID

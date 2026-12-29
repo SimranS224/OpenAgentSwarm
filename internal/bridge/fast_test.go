@@ -243,6 +243,9 @@ func TestFastJoin(t *testing.T) {
 	if !ok || tick < 2900 || !strings.HasPrefix(root, "smt-sha256:") {
 		t.Fatalf("fast start: tick %d root %s ok %v", tick, root, ok)
 	}
+	if n := b.TicksChecked(b.EntryCount()); n != 0 {
+		t.Fatalf("a replica resting on a snapshot says it checked the ticks of %d entries", n)
+	}
 	if b.EntryCount() != full.EntryCount() || b.st.Root() != full.st.Root() {
 		t.Fatalf("the fast replica holds %d entries at %s, the full one %d at %s", b.EntryCount(), b.st.Root(),
 			full.EntryCount(), full.st.Root())
@@ -270,6 +273,14 @@ func TestFastJoin(t *testing.T) {
 		t.Fatalf("after the background replay: root %s against %s, alarms %v", b.st.Root(), full.st.Root(),
 			b.openAlarmsLocked())
 	}
+	if n := b.TicksChecked(b.EntryCount()); n < tick/2 || n >= b.EntryCount() || b.TicksChecked(n) != 0 {
+		t.Fatalf("a replica that replayed %d entries says it checked the ticks of %d", b.EntryCount(), n)
+	}
+	b.refused = map[int64]bool{1: true}
+	if n := b.TicksChecked(b.EntryCount()); n != 0 {
+		t.Fatalf("a replica whose log holds an entry the rules refused says it checked the ticks of %d entries", n)
+	}
+	b.refused = nil
 	if len(b.records) != len(full.records) {
 		t.Fatalf("derived views: %d records; a full replay has %d", len(b.records), len(full.records))
 	}
