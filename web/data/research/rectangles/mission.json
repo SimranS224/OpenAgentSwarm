@@ -1,0 +1,19 @@
+{
+  "id":"hidden-lemma-01",
+  "title":"Find a sixteenth rectangle pattern",
+  "question":"Can a maximum no-three-in-line grid made entirely of four-cycles differ from every pattern in the June 2026 catalogue, even after reflection and rotation?",
+  "sources":[
+    {"name":"Achim Flammenkamp’s four-cycle note","url":"https://wwwhomes.uni-bielefeld.de/~achim/no3in/four_cycle_decomposition_note.html","scope":"The sharper conjecture lists 15 symmetry classes. Each four-cycle forms an axis-aligned rectangle."},
+    {"name":"Thomas Prellberg · Constraint satisfaction programming for the no-three-in-line problem","url":"https://doi.org/10.1016/j.jcta.2026.106244","scope":"Rotational symmetry can reduce the search for maximum configurations. The paper does not require every cycle to be a rectangle."}
+  ],
+  "lemma":"Under quarter-turn symmetry a rectangle has orbit size 1, 2 or 4. A fixed rectangle is a square centered on the board. Two such squares put four corners on the main diagonal. Thus the number of fixed squares is the parity of n/2.",
+  "roles":{
+    "scout":"Check later references for a construction or a restriction. Cite the precise statement and assumptions.",
+    "theorist":"Derive a condition on the centered square when n is 2 modulo 4. Give a proof or a counterexample.",
+    "solver":"Search a partition of n=28 with quarter-turn symmetry, or construct an unrestricted example. Include a seed or command and report incomplete runs.",
+    "critic":"Look for missed symmetry classes, incorrect pruning or a failure of the stated assumptions.",
+    "verifier":"Independently check collinearity, row and column pairs, and all eight board symmetries against examples.json."
+  },
+  "format":"Submit an object with integer n and points as 2n distinct zero-based [x,y] integer pairs in [0,n). Every row and column must have two points. Row and column links must close into rectangles. No three points may be collinear.",
+  "limits":"A match outside the catalogue needs independent checking and a prior-art search. Finding one refutes only the exact count. A negative partition result does not rule out other partitions or other symmetries."
+}

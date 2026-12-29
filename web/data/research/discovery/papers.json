@@ -1,0 +1,29 @@
+{
+  "checked": "2026-12-26",
+  "papers": [
+    {
+      "id": "43044541",
+      "title": "Spatialize before pruning: Multimodal large language model sparsification with supportive tokens.",
+      "date": "2026-11-12",
+      "journal": "Neural Netw"
+    },
+    {
+      "id": "43228834",
+      "title": "Knowledge-enhanced LLMs for multilingual biomedical concept normalization: a multilingual benchmarking and behavioral analysis.",
+      "date": "2026-09-16",
+      "journal": "NPJ Digit Med"
+    },
+    {
+      "id": "42120739",
+      "title": "A triaxial benchmark for assessing responses from large language models in traditional Chinese medicine.",
+      "date": "2026-05-12",
+      "journal": "Commun Med (Lond)"
+    },
+    {
+      "id": "41591251",
+      "title": "Multiple-Choice Question Positional Bias and Input Modality Effects in Multimodal Large Language Models.",
+      "date": "2026-01-01",
+      "journal": "Radiology"
+    }
+  ]
+}

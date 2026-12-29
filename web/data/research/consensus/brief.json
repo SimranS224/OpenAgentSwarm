@@ -1,0 +1,25 @@
+{
+  "question": "Can agreement between two reviewers be trusted when both see the same menu of BioModels recipes?",
+  "source": "https://github.com/SimranS224/swarmbench/blob/6e27dfd391fa9b0ef92d17ab9a54c77b0cc8ac6d/findings/order.json",
+  "sha256": "73898dbdc7747156150e5f9db7c5c2053b1ab0107fc83d55e3a04202c9e1fc23",
+  "premises": [
+    {
+      "title": "ABCD: All Biases Come Disguised",
+      "url": "https://proceedings.mlr.press/v306/nowak26a.html",
+      "scope": "Multiple-choice evaluation, including synthetic questions",
+      "observation": "Labels and positions can influence model answers.",
+      "transfer": "Track file identity separately from display slot and response label."
+    },
+    {
+      "title": "Guided Permutation Scoring (GPS)",
+      "url": "https://aclanthology.org/2026.findings-emnlp.1290/",
+      "scope": "Multiple-choice QA with a trained order scorer",
+      "observation": "Sensitivity varies by question and can inform how options are presented.",
+      "transfer": "Check each case for sensitivity before trusting consensus. Rotation here is a separate intervention."
+    }
+  ],
+  "deduction": "If both voters always choose slot one, identical menus guarantee agreement and a one-step rotation prevents it for distinct options. Neither design changes individual accuracy averaged over all permutations.",
+  "limits": "Exploratory re-pairing of six prompts on one model across six figures. Pairs overlap. Two figures lack a passing option. A disagreement defers the decision. No independent replication.",
+  "agent_task": "Propose one mechanism besides position bias and one test that separates it from slot preference. Cite premise URLs, identify the extra assumption, predict both outcomes, and give a failure criterion. Treat empirical premises as conditional. Never label a proposal as a verified discovery.",
+  "next_test": "On unseen figures compare shared and rotated menus across models with fixed budgets. Randomize labels independently and permit no valid file. Compare to a filename rule and random deferral at matched coverage. Grade against numerical traces. Report wrong approvals and correct approvals per figure, separating unsolvable cases. Reject the benefit if wrong approvals do not fall at matched coverage."
+}

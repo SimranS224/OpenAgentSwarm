@@ -1,0 +1,41 @@
+.experiment {margin-top:24px;--rec:#56baf5;--tri:#bc9bff;--doc:#36c7ac;--xr:#fa889f;--delay:#edb13e;--risk:var(--warn);font:15px/1.45 var(--font-body);font-variant-numeric:tabular-nums}
+.tabs,.metrics,.map,.order,.key,.clock,.detail {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.tabs,.detail {flex-wrap:wrap}
+.tabs label {margin-left:auto;display:flex;gap:8px;align-items:center;cursor:pointer}
+.tabs input,.clock input {accent-color:var(--amber)}
+.experiment .tabs button {padding:9px 16px}
+.metrics {margin:22px 0;justify-content:start;text-align:left;gap:9%;color:var(--text-2)}
+.metrics b {display:block;font:600 clamp(26px,4vw,40px)/1.15 var(--font-body);letter-spacing:-.05em;color:var(--text)}
+.metrics [data-risk=true] b,.row strong[data-risk=true] {color:var(--risk)}
+.map {border-top:1px solid var(--line);padding:14px 0 10px}
+.map>div {flex:1;text-align:center}
+.slots {display:flex;justify-content:center;margin-top:6px;gap:4px}
+.slots i {width:14px;height:14px;border-radius:4px}
+.experiment [data-stage="0"] {background:var(--rec)}
+.experiment [data-stage="1"] {background:var(--tri)}
+.experiment [data-stage="2"] {background:var(--doc)}
+.experiment [data-stage="3"] {background:var(--xr)}
+.order {justify-content:center;gap:14px;font-size:14px;color:var(--text-2);margin:5px 0 15px}
+.experiment .order button {padding:4px 12px}
+.chart {border:1px solid var(--line-2);border-radius:15px;background:var(--ink-1);padding:16px}
+.key {color:var(--text-2);font-size:14px;margin-bottom:12px;justify-content:flex-start;gap:14px}
+.key span:last-child {margin-left:auto}
+.key i {display:inline-block;width:20px;height:10px}
+.axis,.experiment .row {display:grid;grid-template-columns:58px 1fr 48px;align-items:center;text-align:right;gap:14px}
+.axis {padding:0 10px;color:var(--text-2);font-size:13px}
+.axis div {display:flex;justify-content:space-between}
+.axis>span:first-child,.row>span:first-child {text-align:left}
+.experiment .row {width:100%;border:1px solid transparent;background:none;padding:6px 9px}
+.experiment .row[aria-pressed=true],.experiment .row:hover {border-color:var(--line-2);background:var(--ink-2)}
+.row strong {color:var(--ok)}
+.track {position:relative;height:16px;display:block;background:repeating-linear-gradient(90deg,var(--line-2) 0 1px,transparent 1px 25%)}
+.track i {position:absolute;top:0;bottom:0}
+.wait,.key i {background:repeating-linear-gradient(-45deg,var(--delay) 0 3px,#a16d21 3px 5px)}
+.track .exit {width:8px;height:8px;top:4px;background:var(--ink-1);border:1.5px solid var(--text);transform:translateX(-50%) rotate(45deg)}
+.track .needle {width:2px;background:var(--text);top:-10px;bottom:-10px;box-shadow:0 0 3px #0007}
+.clock {margin:12px 0;gap:14px}
+.clock input {flex:1;min-width:0;cursor:pointer}
+.experiment .clock button {padding:7px 12px;width:74px}
+.detail {border-top:1px solid var(--line);padding-top:14px}
+@media(max-width:560px){
+.experiment {font-size:13px}.experiment .tabs button{padding:8px 12px}.tabs label{width:100%;margin-top:6px}.metrics {justify-content:space-between;gap:5px;font-size:12px}.chart {padding:10px 6px}.axis,.experiment .row {grid-template-columns:34px 1fr 26px;gap:9px}.axis,.key,.order{font-size:11px}.key{gap:8px}.slots{gap:2px}.slots i{width:10px;height:10px}.detail{padding-inline:5px}.map{gap:2px}.order{gap:6px}.track{height:14px}}

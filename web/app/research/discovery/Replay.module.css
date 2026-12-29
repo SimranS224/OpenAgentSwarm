@@ -1,0 +1,13 @@
+.frame {margin:18px 0;padding:clamp(12px,2vw,22px);background:var(--ink-1);border:1px solid var(--line);border-radius:14px;font-size:15px;font-variant-numeric:tabular-nums}
+.head,.controls,.stats {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.head {flex-wrap:wrap;gap:4px 10px;border-bottom:1px solid var(--line);padding-bottom:12px}
+.head span,.frame small,.stats {color:var(--text-2);font-size:14px}
+.stats {margin:13px 0 0;text-align:center}
+.stats b {display:block;font-size:clamp(20px,3vw,26px);color:var(--text);line-height:1.25}
+.stats div:nth-child(2) b {color:var(--amber)}
+.stats div:nth-child(3) b {color:var(--ok)}
+.frame svg {width:100%;display:block;max-height:300px;margin:8px auto 12px}
+.controls input {flex:1;min-width:0;accent-color:var(--amber);height:32px;cursor:pointer}
+.frame .controls button {min-width:80px;color:var(--amber);padding:8px 14px}
+.frame small {display:block;margin-top:10px;line-height:1.5}
+@media(max-width:460px){.stats,.frame small{font-size:12px}.stats{gap:4px}.controls{font-size:13px}}

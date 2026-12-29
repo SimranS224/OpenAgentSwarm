@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "kind": "method",
+  "claim": "Rounding the base weights plus eight times the raw adapter product to BF16 reproduced all 35,389,440 weights in the five edited matrices.",
+  "conditions": "Inkling-2-Mini and Thinkingless revisions pinned in sample.py. The factor applies to the raw stored factors, before any loader scaling.",
+  "method": "Read the five matrices from both checkpoints. Compare each merged value at multipliers 1, 4, 8 and 16 to the released checkpoint.",
+  "tags": ["inkling","bf16","merge","reproduction"],
+  "evidence": ["sample.py","results.json"],
+  "license": "unknown",
+  "split": "research"
+}

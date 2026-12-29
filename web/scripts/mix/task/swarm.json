@@ -1,0 +1,13 @@
+{"kind":"swarm-job-proposal","schema_version":1,"proposal":{
+"title":"Which hospital has fewer long waits at the same case mix?",
+"question":"Can workers compare hospitals fairly when their patient groups differ?",
+"source":"Bundled synthetic counts with 48 matched scenarios and 32 crossover controls.",
+"value":"Catches pooled-rate shortcuts and label bias in statistical comparisons.",
+"units":"Compute routine and complex rates independently for each hospital and case.",
+"combine":"Join by case and hospital after both checks pass. Average rates and select the lower one or tie.",
+"baseline":"One Python script computes exact fractions from all records.",
+"verifier":"Recompute each score by cross multiplication and require all 224 rows and winners.",
+"controls":"Reference must pass. Empty, pooled, duplicate and altered answers must fail.",
+"resourceBudget":"Three local scripted workers, one CPU each, no network in the task.",
+"measures":"Exact file pass, incorrect rows, runtime and number of submitted files.",
+"inputs":"ready","mode":"parallel","maxWorkers":3,"maxMinutes":5}}

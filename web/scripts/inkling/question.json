@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "kind": "question",
+  "claim": "Does the direction change after BF16 merging affect the number of terminal tasks solved?",
+  "conditions": "Unanswered. Compare runtime adapters and merged weights with the same agent, sampling seeds and token budget.",
+  "method": "Freeze a fresh task set and score paired runs at 1°, 5° and 15°. Include repeated runs of the unchanged base model.",
+  "tags": ["inkling","terminal","bf16","evaluation"],
+  "evidence": ["README.md"],
+  "depends_on": ["cf5a3546e89a1ed82527b77defd45b778ff2cb157818b25a3e5cb922b07baf96"],
+  "license": "unknown",
+  "split": "research"
+}

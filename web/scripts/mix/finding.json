@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "kind": "negative",
+  "claim": "The majority chose B by a 2–1 vote on all 576 synthetic hospital comparisons. It got both labelings right in zero of 288 pairs.",
+  "conditions": "Qwen 2.5 1.5B and SmolLM2 1.7B always chose B. Llama 3.2 1B always chose A. Each response was constrained to one A/B token. The comparisons reuse 48 scenarios.",
+  "method": "Replay the ballots in the case-mix archive and compare the winning hospital before and after swapping its label.",
+  "tags": ["voting","hospital","bias","case-mix"],
+  "evidence": ["audit.py","README.md","experiment.py"],
+  "license": "unknown",
+  "split": "research"
+}

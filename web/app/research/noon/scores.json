@@ -1,0 +1,182 @@
+{
+  "morning": {
+    "scores": {
+      "qwen": {
+        "hits": 1,
+        "answered": 19
+      },
+      "smol": {
+        "hits": 1,
+        "answered": 19
+      },
+      "llama": {
+        "hits": 3,
+        "answered": 19
+      },
+      "majority": {
+        "hits": 1,
+        "answered": 19
+      },
+      "review": {
+        "hits": 1,
+        "answered": 19
+      },
+      "baseline": {
+        "hits": 15,
+        "answered": 19
+      },
+      "qwenSmol": {
+        "hits": 0,
+        "answered": 4
+      },
+      "qwenLlama": {
+        "hits": 0,
+        "answered": 1
+      },
+      "smolLlama": {
+        "hits": 0,
+        "answered": 0
+      },
+      "unanimous": {
+        "hits": 0,
+        "answered": 0
+      },
+      "reviewedQwen": {
+        "hits": 1,
+        "answered": 19
+      },
+      "reviewedSmol": {
+        "hits": 1,
+        "answered": 19
+      },
+      "reviewedLlama": {
+        "hits": 4,
+        "answered": 19
+      }
+    },
+    "ties": 14,
+    "reviewTies": 9,
+    "fixed": 1,
+    "lost": 1
+  },
+  "history": {
+    "scores": {
+      "qwen": {
+        "hits": 4,
+        "answered": 19
+      },
+      "smol": {
+        "hits": 3,
+        "answered": 19
+      },
+      "llama": {
+        "hits": 1,
+        "answered": 19
+      },
+      "majority": {
+        "hits": 4,
+        "answered": 19
+      },
+      "review": {
+        "hits": 3,
+        "answered": 19
+      },
+      "baseline": {
+        "hits": 15,
+        "answered": 19
+      },
+      "qwenSmol": {
+        "hits": 0,
+        "answered": 0
+      },
+      "qwenLlama": {
+        "hits": 1,
+        "answered": 2
+      },
+      "smolLlama": {
+        "hits": 0,
+        "answered": 1
+      },
+      "unanimous": {
+        "hits": 0,
+        "answered": 0
+      },
+      "reviewedQwen": {
+        "hits": 2,
+        "answered": 19
+      },
+      "reviewedSmol": {
+        "hits": 3,
+        "answered": 19
+      },
+      "reviewedLlama": {
+        "hits": 2,
+        "answered": 19
+      }
+    },
+    "ties": 16,
+    "reviewTies": 5,
+    "fixed": 1,
+    "lost": 2
+  },
+  "shuffled": {
+    "scores": {
+      "qwen": {
+        "hits": 4,
+        "answered": 19
+      },
+      "smol": {
+        "hits": 1,
+        "answered": 19
+      },
+      "llama": {
+        "hits": 1,
+        "answered": 19
+      },
+      "majority": {
+        "hits": 5,
+        "answered": 19
+      },
+      "review": {
+        "hits": 2,
+        "answered": 19
+      },
+      "baseline": {
+        "hits": 15,
+        "answered": 19
+      },
+      "qwenSmol": {
+        "hits": 0,
+        "answered": 0
+      },
+      "qwenLlama": {
+        "hits": 0,
+        "answered": 3
+      },
+      "smolLlama": {
+        "hits": 1,
+        "answered": 2
+      },
+      "unanimous": {
+        "hits": 0,
+        "answered": 0
+      },
+      "reviewedQwen": {
+        "hits": 3,
+        "answered": 19
+      },
+      "reviewedSmol": {
+        "hits": 1,
+        "answered": 19
+      },
+      "reviewedLlama": {
+        "hits": 1,
+        "answered": 19
+      }
+    },
+    "ties": 14,
+    "reviewTies": 4,
+    "fixed": 0,
+    "lost": 3
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "kind": "observation",
+  "claim": "At a one-degree rotation toward the published control, the BF16 merge step was 2.288 times as long as the intended adapter step, with cosine similarity 0.437.",
+  "conditions": "Inkling-2-Mini 5703cc202c340ac1bfcaa761345d5fd4cfc1d21c and Thinkingless 96a512d68c85ebf5adeff07197b2cfc09f5cfb5d, five edited matrices pooled. Weight geometry only. No inference scores.",
+  "method": "Rotate the rank-one output factors at fixed norm, compare the FP32 delta to the difference of two BF16 merges, then repeat with PyTorch and 16 seeded directions. See README.md.",
+  "tags": [
+    "inkling",
+    "bf16",
+    "weight-space",
+    "quantization"
+  ],
+  "evidence": [
+    "README.md",
+    "results.json",
+    "checks.json",
+    "sample.py",
+    "check.py"
+  ],
+  "license": "unknown",
+  "split": "research",
+  "depends_on": [
+    "68676312804a2e441e4a402ac7acd8995538b3fbb0abe467bd1dfd35dedd7104"
+  ]
+}

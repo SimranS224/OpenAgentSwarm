@@ -1,0 +1,12 @@
+{
+  "id": "selection-01",
+  "track": "Rediscovery",
+  "cutoff": "2024-12-31",
+  "question": "What happens if the model must write out the selected answer instead of choosing a letter?",
+  "premises": [
+    {"id":"order24","year":2024,"title":"Large Language Models Sensitivity to The Order of Options in Multiple-Choice Questions","url":"https://aclanthology.org/2024.findings-naacl.130/","claim":"Reordering multiple-choice answers changed performance across the tested models and questions."},
+    {"id":"label24","year":2024,"title":"Large Language Models Are Not Robust Multiple Choice Selectors","url":"https://openreview.net/forum?id=shr9PXz7T0","claim":"Models can favor particular answer identifiers. Calibrating identifier preferences helped in the tested settings."}
+  ],
+  "task":"Predict how replacing letter labels with identical bullets and matching the full answer by semantic similarity affects accuracy across order permutations versus standard letter selection. Give the predicted direction of variance and mean accuracy, explain the mechanism using both premise IDs, and specify one falsification test. Use only the supplied observations. Do not retrieve later work.",
+  "response":{"variance":"lower | unchanged | higher","mean":"lower | unchanged | higher","reason":"your mechanism citing order24 and label24","test":"a falsification test"}
+}

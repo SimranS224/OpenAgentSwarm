@@ -33,6 +33,7 @@ export function Footer() {
           <p style={{ marginTop: 10 }}>
             <PreRelease style={MARK} /> A personal open-source project by Edgar Arakelyan, not affiliated with any employer.
           </p>
+          <p><IntentLink href="/research">Research</IntentLink> · <IntentLink href="/about">About</IntentLink> · <IntentLink href="/research/contributors">Contributors</IntentLink> · <IntentLink href="/research/cli">Research CLI</IntentLink></p>
           <KeysHint />
         </div>
         <div>

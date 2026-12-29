@@ -1,0 +1,92 @@
+{
+  "first_slot": 94,
+  "calls": 96,
+  "totals": {
+    "shared": {
+      "pairs": 240,
+      "wrong": 160,
+      "correct": 70
+    },
+    "rotated": {
+      "pairs": 240,
+      "wrong": 0,
+      "correct": 5
+    }
+  },
+  "cases": {
+    "79": {
+      "solvable": false,
+      "shared": {
+        "pairs": 30,
+        "wrong": 30
+      },
+      "rotated": {
+        "pairs": 30,
+        "wrong": 0
+      }
+    },
+    "704": {
+      "solvable": true,
+      "shared": {
+        "pairs": 30,
+        "correct": 15,
+        "wrong": 15
+      },
+      "rotated": {
+        "pairs": 30,
+        "correct": 0,
+        "wrong": 0
+      }
+    },
+    "720": {
+      "solvable": false,
+      "shared": {
+        "pairs": 30,
+        "wrong": 30
+      },
+      "rotated": {
+        "pairs": 30,
+        "wrong": 0
+      }
+    },
+    "793": {
+      "solvable": true,
+      "shared": {
+        "pairs": 30,
+        "correct": 15,
+        "wrong": 10
+      },
+      "rotated": {
+        "pairs": 30,
+        "correct": 5,
+        "wrong": 0
+      }
+    },
+    "815": {
+      "solvable": true,
+      "shared": {
+        "pairs": 30,
+        "wrong": 15,
+        "correct": 15
+      },
+      "rotated": {
+        "pairs": 30,
+        "wrong": 0,
+        "correct": 0
+      }
+    },
+    "839": {
+      "solvable": true,
+      "shared": {
+        "pairs": 90,
+        "wrong": 60,
+        "correct": 25
+      },
+      "rotated": {
+        "pairs": 90,
+        "wrong": 0,
+        "correct": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,36 @@
+/* Port of visualizER Main.css, PatientBox.css and Queue.css. */
+.demo {scroll-margin-top:90px}
+.canvas {background:#f1f7fb;color:#1e4159;border-radius:12px;overflow:hidden;font:14px/1.4 var(--font-body);font-variant-numeric:tabular-nums}
+.controls,.legend {display:flex;gap:12px;align-items:center;justify-content:center;padding:14px 16px;background:#fff}
+.controls b {font-size:20px;letter-spacing:-.04em}
+.demo .controls button,.demo .controls button:hover {background:#25823a;color:white;border:0;border-radius:22px;padding:9px 16px;min-width:83px;font-weight:600}
+.controls input {flex:1;min-width:0;cursor:pointer;accent-color:#25823a}
+.nodes {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px;position:relative;padding:22px 14px 38px}
+.Station {position:relative;background:rgba(234,243,250,.7);border:2px solid white;box-shadow:0 0 4px #b4c1ca;border-radius:4px;padding:8px}
+.Station:not(:nth-child(4)):after {content:"→";position:absolute;right:-24px;top:25%;width:22px;text-align:center;color:#547489;font:22px/1 sans-serif}
+.branch {position:absolute;left:37%;width:52%;height:36px;bottom:3px;overflow:visible}
+.demo .Station h3 {text-align:center;font:650 16px/1.4 var(--font-body);margin:0 0 8px;color:#1e4159}
+.infoBox {background:white;box-shadow:0 0 3px #acb7ca;border-radius:3px;padding:5px 8px;margin-bottom:6px;font-size:13px}
+.QueueContainer {border:1px solid #bdced9;border-radius:4px;margin-top:10px;min-height:92px}
+.QueueContainer:last-child {min-height:62px}
+.title {display:flex;justify-content:space-between;align-items:center;padding-left:5px;font-size:13px;font-weight:600}
+.Counter {background:rgba(30,65,89,.85);color:white;width:25px;text-align:center;border-radius:0 3px 0 4px}
+.Queue {display:flex;flex-wrap:wrap;gap:4px;padding:5px}
+.demo .Queue .Patient,.legend span {width:24px;height:24px;padding:0;border:none;border-radius:2px;display:flex;align-items:center;justify-content:center;font:600 13px var(--font-body)}
+.demo .Patient[aria-pressed=true],.demo .Patient:hover,.demo .Patient:focus-visible {outline:2px solid #055982;outline-offset:1px}
+.legend {padding:10px;gap:6px;background:transparent}
+.log {background:#031621;color:#eef8ff;padding:14px;font:13px/1.6 var(--font-mono)}
+.log strong {color:#82e7a9}
+.demo .source {font-size:14px}
+@media(max-width:740px){
+  .controls b,.branch {display:none}
+  .controls {gap:8px;padding:12px}
+  .nodes {grid-template-columns:1fr;gap:18px;padding:12px}
+  .Station {display:grid;grid-template-columns:1fr 1fr;gap:6px;min-width:0}
+  .demo .Station h3 {margin:0;text-align:left;font-size:15px}
+  .Station:not(:nth-child(4)):after {content:"↓";top:auto;bottom:-20px;right:calc(50% - 11px);font-size:17px}
+  .infoBox {padding:2px 5px;margin:0;font-size:12px}
+  .QueueContainer,.QueueContainer:last-child {margin:0;min-height:54px}
+  .Queue {padding:4px}
+  .title {font-size:12px}
+}

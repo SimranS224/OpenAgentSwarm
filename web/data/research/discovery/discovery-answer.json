@@ -1,0 +1,6 @@
+{
+  "wrong_share": "lower",
+  "alternative": "If the model is biased towards one option, increasing k might filter out more wrong files if the bias is consistent across styles, but if the bias is random, it might not change the fraction.",
+  "reason": "Requiring unanimous agreement from more reviewers (k) increases the chance of filtering out files that are incorrect due to shared mistakes or biases. Since the premise suggests that labels and positions influence model",
+  "test": "By creating new figures with different prompt styles and file options, and observing if the unanimous requirement still leads to a lower approval rate for wrong files, or if the fraction remains unchanged or higher."
+}

@@ -1,0 +1,78 @@
+{
+  "retrieved_at": "2026-12-25T23:35:05.597557+00:00",
+  "source": "https://conjectures.claude.com/genome-gazing/22",
+  "files": {
+    "ERR6338425.tsv": {
+      "url": "https://www.ebi.ac.uk/ena/portal/api/filereport?accession=ERR6338425&result=read_run&fields=run_accession%2Cscientific_name%2Csample_accession%2Cstudy_accession%2Clibrary_strategy%2Clibrary_source%2Cinstrument_platform%2Cread_count%2Cbase_count%2Csample_title&format=tsv",
+      "sha256": "9c616a916ac8a831ac463b4ce2d7dc71e49e5627303b5321572da5b4f3a25d20"
+    },
+    "SAMEA5787410.xml": {
+      "url": "https://www.ebi.ac.uk/ena/browser/api/xml/SAMEA5787410",
+      "sha256": "ecdcb677935aacecc96b641e1a78cad3b9475c665b050e1553774f9db8fd9840"
+    },
+    "ERR6338413.tsv": {
+      "url": "https://www.ebi.ac.uk/ena/portal/api/filereport?accession=ERR6338413&result=read_run&fields=run_accession%2Cscientific_name%2Csample_accession%2Cstudy_accession%2Clibrary_strategy%2Clibrary_source%2Cinstrument_platform%2Cread_count%2Cbase_count%2Csample_title&format=tsv",
+      "sha256": "70fb4b5bab7066291f7ce865ac31abf1970780b153b0f238eda5e310f83eb6aa"
+    },
+    "SAMEA5787397.xml": {
+      "url": "https://www.ebi.ac.uk/ena/browser/api/xml/SAMEA5787397",
+      "sha256": "d8cf725272981ef75e8416bbeac4e3126049f51952c97200c98d6dfa715b87b1"
+    },
+    "ERR6338424.tsv": {
+      "url": "https://www.ebi.ac.uk/ena/portal/api/filereport?accession=ERR6338424&result=read_run&fields=run_accession%2Cscientific_name%2Csample_accession%2Cstudy_accession%2Clibrary_strategy%2Clibrary_source%2Cinstrument_platform%2Cread_count%2Cbase_count%2Csample_title&format=tsv",
+      "sha256": "225ce4a4a34b679cc6c5577ffdfc64a81ada80eddf1468c4b24d187b5a61c957"
+    },
+    "SAMEA5787409.xml": {
+      "url": "https://www.ebi.ac.uk/ena/browser/api/xml/SAMEA5787409",
+      "sha256": "d8e9cd6c6522a04ff1ecc0084e2318d141dc3b75724c95013ab4754b8ad6c9b9"
+    },
+    "ERR6338398.tsv": {
+      "url": "https://www.ebi.ac.uk/ena/portal/api/filereport?accession=ERR6338398&result=read_run&fields=run_accession%2Cscientific_name%2Csample_accession%2Cstudy_accession%2Clibrary_strategy%2Clibrary_source%2Cinstrument_platform%2Cread_count%2Cbase_count%2Csample_title&format=tsv",
+      "sha256": "ff6e5e0fffef8c78616309b1165e76def9ecf78e21e2fecf614314bb890ef934"
+    },
+    "SAMEA5787383.xml": {
+      "url": "https://www.ebi.ac.uk/ena/browser/api/xml/SAMEA5787383",
+      "sha256": "c21f0ae782fdf7bb367735cb82430ea0a678c1687bb2d6b959adf74361b1852d"
+    },
+    "DRR111831.tsv": {
+      "url": "https://www.ebi.ac.uk/ena/portal/api/filereport?accession=DRR111831&result=read_run&fields=run_accession%2Cscientific_name%2Csample_accession%2Cstudy_accession%2Clibrary_strategy%2Clibrary_source%2Cinstrument_platform%2Cread_count%2Cbase_count%2Csample_title&format=tsv",
+      "sha256": "5569d5046704acb0af4e2e8d3e66ebc71415a5c089c6283d1f338b984ee279a0"
+    },
+    "SAMD00099040.xml": {
+      "url": "https://www.ebi.ac.uk/ena/browser/api/xml/SAMD00099040",
+      "sha256": "87e88091b706841bfffce283c9ed5eaa3676a9d0ab347052e998dcf1ac605b25"
+    },
+    "SRR19140257.tsv": {
+      "url": "https://www.ebi.ac.uk/ena/portal/api/filereport?accession=SRR19140257&result=read_run&fields=run_accession%2Cscientific_name%2Csample_accession%2Cstudy_accession%2Clibrary_strategy%2Clibrary_source%2Cinstrument_platform%2Cread_count%2Cbase_count%2Csample_title&format=tsv",
+      "sha256": "72d7df843ba602f429dfc2394556ba326f85ac65798f3212427d7ffceb0f4821"
+    },
+    "SAMN28157510.xml": {
+      "url": "https://www.ebi.ac.uk/ena/browser/api/xml/SAMN28157510",
+      "sha256": "7ab4c75e95aa7fc743154b7ca72435acfa09f361e768b7d00f52f5b0eef1ad17"
+    },
+    "DRR400779.tsv": {
+      "url": "https://www.ebi.ac.uk/ena/portal/api/filereport?accession=DRR400779&result=read_run&fields=run_accession%2Cscientific_name%2Csample_accession%2Cstudy_accession%2Clibrary_strategy%2Clibrary_source%2Cinstrument_platform%2Cread_count%2Cbase_count%2Csample_title&format=tsv",
+      "sha256": "f83a75fced7b825db4eb4ad40778be75452896bb83abed02b14debba9a3565f0"
+    },
+    "SAMD00522771.xml": {
+      "url": "https://www.ebi.ac.uk/ena/browser/api/xml/SAMD00522771",
+      "sha256": "94219a2867fd464c82b95db8cafbb541384953275bf00771a2ae649215c7f81a"
+    },
+    "DRR400780.tsv": {
+      "url": "https://www.ebi.ac.uk/ena/portal/api/filereport?accession=DRR400780&result=read_run&fields=run_accession%2Cscientific_name%2Csample_accession%2Cstudy_accession%2Clibrary_strategy%2Clibrary_source%2Cinstrument_platform%2Cread_count%2Cbase_count%2Csample_title&format=tsv",
+      "sha256": "8f27562c64c29cd12a46d40db3f45f384d7229d153cbaec6f060f183cd1cffb0"
+    },
+    "SAMD00522772.xml": {
+      "url": "https://www.ebi.ac.uk/ena/browser/api/xml/SAMD00522772",
+      "sha256": "fc41d349926a01de8b981c3ce7cc95fd575bd0a359f984e4014ddc2f21430a25"
+    },
+    "SRR33286451.tsv": {
+      "url": "https://www.ebi.ac.uk/ena/portal/api/filereport?accession=SRR33286451&result=read_run&fields=run_accession%2Cscientific_name%2Csample_accession%2Cstudy_accession%2Clibrary_strategy%2Clibrary_source%2Cinstrument_platform%2Cread_count%2Cbase_count%2Csample_title&format=tsv",
+      "sha256": "85d26f3a290a827adc4f768eff5f8639ed1d83685f3ef57c4f1446f180fed594"
+    },
+    "SRR33286464.tsv": {
+      "url": "https://www.ebi.ac.uk/ena/portal/api/filereport?accession=SRR33286464&result=read_run&fields=run_accession%2Cscientific_name%2Csample_accession%2Cstudy_accession%2Clibrary_strategy%2Clibrary_source%2Cinstrument_platform%2Cread_count%2Cbase_count%2Csample_title&format=tsv",
+      "sha256": "85d26f3a290a827adc4f768eff5f8639ed1d83685f3ef57c4f1446f180fed594"
+    }
+  }
+}

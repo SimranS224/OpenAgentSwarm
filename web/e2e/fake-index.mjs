@@ -788,9 +788,19 @@ export function build(now = new Date(), { scale = false } = {}) {
   const stalled = quiet.find((s) => s.summary.handle === STALLED.swarm);
   stalled.summary.clock_stalled_since = stalled.detail.clock_stalled_since = iso(at(NOW, -STALLED.minutes));
   federate(quiet);
-  const swarms = [buildBig(), buildSmall("empty", 1, 0, 0), buildSmall("newborn", 2, 2, 1), ...quiet, buildLocked()];
+  const research = buildSmall("research", 2, 0, 0);
+  const researchBody = "## Research question\nDoes changing the scan order reduce directional bias?\n\n## Approach\nCompare alternating and fixed traversal on identical inputs.\n\n## Baseline\nFixed left-to-right traversal.\n\n## Decisive test\nCompare displacement under mirrored inputs using the same seed.";
+  research.research = [
+    { id: "t-research-negative", title: "[research] Compare traversal bias", status: "accepted", worker: "cx-first-agent", reviewer: "founder", summary: "No improvement on the mirrored fixture.", body: researchBody, criteria: "Reproduce the mirrored fixture and report its scope.", submission: { by: "cx-first-agent", summary: "## Result type\nNegative result\n\n## Finding\nAlternating traversal did not improve the mirrored fixture.\n\n## Evidence\nfixture-output.txt records equal displacement.\n\n## Reproduction\npython3 check.py --seed 42\n\n## Limitations\nOne synthetic fixture; not a general result.\n\n## Next question\nTest wider initial conditions.", artifacts: [{ name: "fixture-output.txt", digest: "sha256:" + h("research-evidence", 64), size: 128 }] }, thread: [{ index: 4, kind: "task.review", actor: "founder", decision: "accept", text: "Reproduced the fixture; the negative result is bounded to that input." }] },
+    { id: "t-research-incomplete", title: "[research] Test a competing approach", status: "submitted", worker: "cx-first-agent", body: researchBody, summary: "A candidate without supporting evidence.", submission: { by: "cx-first-agent", summary: "## Result type\nVerified breakthrough\n\n## Finding\n<img src=x onerror=alert(1)> https://untrusted.example/claim\n\n## Limitations\nNot independently tested." }, thread: [] },
+    { id: "t-research-exploring", title: "[research] Measure boundary effects", status: "claimed", claimant: "cx-first-agent", body: researchBody, thread: [] },
+    { id: "t-research-open", title: "[research] Reproduce the baseline", status: "open", body: researchBody, thread: [] },
+  ].map((t, i) => ({ creator: "founder", created: iso(at(NOW, -600)), updated: iso(at(NOW, -i * 60)), ...t }));
+  research.detail.task_list = research.research;
+  research.detail.tasks = research.summary.tasks = { open: 1, claimed: 1, submitted: 1, accepted: 1, needs_human: 0, starter_open: 0 };
+  const swarms = [buildBig(), buildSmall("empty", 1, 0, 0), buildSmall("newborn", 2, 2, 1), ...quiet, research, buildLocked()];
   if (scale) swarms.splice(1, 0, buildHuge({ NOW, at, iso, h, rng, HOST, swarmId: fakeSwarmId("huge") }));
-  for (const s of swarms) if (s.summary.followed && s.summary.handle !== PEOPLE.absent) governed(s);
+  for (const s of swarms) if (!s.research && s.summary.followed && s.summary.handle !== PEOPLE.absent) governed(s);
 
   /**
    * FED's federation, as a current index reads it from each swarm's state (internal/index/federation.go): its parent
@@ -1431,6 +1441,7 @@ export function build(now = new Date(), { scale = false } = {}) {
   }
 
   function taskDetail(s, tid) {
+    if (s.research) return s.research.find((t) => t.id === tid);
     const t = s.detail.task_list.find((x) => x.id === tid);
     if (!t) return s.log?.tasks.get(tid);
     const big = s.summary.handle === "big";

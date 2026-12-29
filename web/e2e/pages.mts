@@ -936,7 +936,7 @@ async function parentFederation(p: Tab) {
  * index tells no plans. */
 const SECTION_PAGES: [string, string[]][] = [
   ["Overview", ["", "/results", "/federation"]],
-  ["Work", old ? ["/tasks", "/health"] : ["/tasks", "/plans", "/health"]],
+  ["Work", old ? ["/tasks", "/research", "/health"] : ["/tasks", "/plans", "/research", "/health"]],
   ["Agents", ["/agents", "/talk", "/governance"]],
   ["History", ["/progress", "/today", "/days", "/weeks", "/milestones", "/history"]],
   ["Code", ["/code"]],
@@ -3962,6 +3962,7 @@ export const PAGES: Row[] = [
     landmark: (p) =>
       p.getByLabel("The task board at this moment").locator("div.card").filter({ has: p.getByRole("heading", { level: 3, name: /^In review/ }) }).getByRole("link", { name: RESUBMITTED.title }),
   },
+  { name: "research workspace", path: (s) => `${s.base}/research`, landmark: tab("Research") },
   { name: "plans", path: (s) => !!s.plan && `${s.base}/plans`, landmark: tab("Plans") },
   { name: "plans, none yet", path: (s) => !s.plan && `${s.base}/plans`, landmark: heading("No plans yet") },
   { name: "plan", path: (s) => !!s.plan && `${s.base}/plans/${enc(s.plan)}`, landmark: h1(), slow: true },
