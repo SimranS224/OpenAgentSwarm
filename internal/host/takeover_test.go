@@ -222,3 +222,36 @@ func TestARetiredSwarmSavesNoHandovers(t *testing.T) {
 			kept)
 	}
 }
+
+// TestStagedMessagesAreAllStoredOrTheImportFails: an import writes the carried messages several at a time, and waits
+// for every one before it moves its folder into place. One it can't store fails it.
+func TestStagedMessagesAreAllStoredOrTheImportFails(t *testing.T) {
+	dir := t.TempDir()
+	w := stageMsgs(dir)
+	const n = 200
+	raw := func(i int) []byte { return fmt.Appendf(nil, "message %d", i) }
+	for i := range n {
+		w.write(fmt.Appendf(nil, "leaf %d", i), raw(i))
+	}
+	if err := w.wait(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range n {
+		got, err := os.ReadFile(filepath.Join(dir, hex.EncodeToString(fmt.Appendf(nil, "leaf %d", i))))
+		if err != nil || !bytes.Equal(got, raw(i)) {
+			t.Fatalf("message %d is stored as %q (%v)", i, got, err)
+		}
+	}
+	// One name of many is taken by a folder, which can't be written as a file.
+	bad := t.TempDir()
+	if err := os.Mkdir(filepath.Join(bad, hex.EncodeToString([]byte("leaf 3"))), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w = stageMsgs(bad)
+	for i := range n {
+		w.write(fmt.Appendf(nil, "leaf %d", i), raw(i))
+	}
+	if err := w.wait(); err == nil || w.wait() == nil {
+		t.Fatal("a message that can't be stored didn't fail the import")
+	}
+}

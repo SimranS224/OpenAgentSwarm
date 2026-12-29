@@ -333,7 +333,9 @@ func (h *Host) Import(ctx context.Context, handle string, entries iter.Seq2[Entr
 	}
 	s := &Swarm{Handle: handle, dir: stage, log: l, st: h.newState(), subs: map[chan int64]bool{},
 		rate: map[string][]time.Time{}, cosigned: map[int64][]byte{}, h: h}
+	msgs := stageMsgs(filepath.Join(stage, "msgs"))
 	fail := func(err error) (*Swarm, error) {
+		msgs.wait()
 		l.Close()
 		os.RemoveAll(stage)
 		return nil, err
@@ -351,10 +353,8 @@ func (h *Host) Import(ctx context.Context, handle string, entries iter.Seq2[Entr
 		if err := json.Unmarshal(e.Message, &m); err != nil {
 			return fail(err)
 		}
-		if err := s.writeMsg(leaf, e.Message); err != nil {
-			return fail(err)
-		}
-		if _, err := l.Append(leaf); err != nil {
+		msgs.write(leaf, e.Message)
+		if _, err := l.Stage(leaf); err != nil {
 			return fail(err)
 		}
 		if eff, err := s.st.Apply(n, e.ID, m); err == nil && eff.Kind == "host.exit" {
@@ -367,6 +367,9 @@ func (h *Host) Import(ctx context.Context, handle string, entries iter.Seq2[Entr
 	}
 	if root, err := l.Root(n); err != nil || base64.StdEncoding.EncodeToString(root[:]) != base.BaseRoot {
 		return fail(errors.New("the copy doesn't match the base's root"))
+	}
+	if err := errors.Join(msgs.wait(), l.Sync()); err != nil {
+		return fail(err)
 	}
 	s.ID = s.st.SwarmID
 	s.mu.Lock()
@@ -600,6 +603,68 @@ func (s *Swarm) writeMsg(leaf, canonical []byte) error {
 		return err
 	}
 	return durable.WriteFile(filepath.Join(dir, hex.EncodeToString(leaf)), canonical, 0o644)
+}
+
+// stagers is how many messages an import writes at once.
+const stagers = 32
+
+// stagedMsgs stores the messages of a carried log in the folder an import builds, several at a time: nothing rests on
+// them until the folder is moved into place, so a disk that takes milliseconds to sync a file, one after another for
+// each entry, doesn't hold a takeover up by minutes on a long log.
+type stagedMsgs struct {
+	dir  string
+	in   chan stagedMsg
+	wg   sync.WaitGroup
+	once sync.Once
+	mu   sync.Mutex
+	err  error // the first
+}
+
+type stagedMsg struct{ leaf, raw []byte }
+
+func stageMsgs(dir string) *stagedMsgs {
+	w := &stagedMsgs{dir: dir, in: make(chan stagedMsg)}
+	for range stagers {
+		w.wg.Go(func() {
+			for m := range w.in {
+				w.fail(w.store(m))
+			}
+		})
+	}
+	return w
+}
+
+func (w *stagedMsgs) fail(err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.err == nil {
+		w.err = err
+	}
+}
+
+func (w *stagedMsgs) store(m stagedMsg) error {
+	f, err := os.OpenFile(filepath.Join(w.dir, hex.EncodeToString(m.leaf)), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(m.raw)
+	if err == nil {
+		err = f.Sync()
+	}
+	return errors.Join(err, f.Close())
+}
+
+// write stores a message by its leaf hash; wait says whether it could.
+func (w *stagedMsgs) write(leaf, raw []byte) { w.in <- stagedMsg{leaf, raw} }
+
+// wait returns once every message written is on disk, or the first error. Nothing may be written after it.
+func (w *stagedMsgs) wait() error {
+	w.once.Do(func() {
+		close(w.in)
+		w.wg.Wait()
+		w.fail(durable.SyncDir(w.dir))
+	})
+	return w.err
 }
 
 // relayClient reads the swarm's relay. It names the host, so a relay's operator can tell its reads from members'.

@@ -145,6 +145,39 @@ func (l *Log) Append(leaf []byte) (int64, error) {
 	return l.add(leaf)
 }
 
+// Stage adds a 32-byte entry without syncing it, for a log built whole before anything rests on it: Sync makes the
+// entries staged durable, and a log a Stage or Sync failed on is to be thrown away.
+func (l *Log) Stage(leaf []byte) (int64, error) {
+	if len(leaf) != 32 {
+		return 0, errors.New("entries are 32-byte commitments")
+	}
+	l.wmu.Lock()
+	defer l.wmu.Unlock()
+	if l.broken != nil {
+		return 0, l.broken
+	}
+	if _, err := l.f.Write(leaf); err != nil {
+		l.broken = fmt.Errorf("staging an entry: %w", err)
+		return 0, l.broken
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.add(leaf)
+}
+
+// Sync makes every entry staged durable.
+func (l *Log) Sync() error {
+	l.wmu.Lock()
+	defer l.wmu.Unlock()
+	if l.broken != nil {
+		return l.broken
+	}
+	if err := l.f.Sync(); err != nil {
+		l.broken = fmt.Errorf("syncing the staged entries: %w", err)
+	}
+	return l.broken
+}
+
 // Size is the number of entries.
 func (l *Log) Size() int64 {
 	l.mu.RLock()
