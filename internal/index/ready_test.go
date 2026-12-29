@@ -114,3 +114,66 @@ func TestReadyAfterReadyWait(t *testing.T) {
 		t.Fatal("still not ready past ReadyWait")
 	}
 }
+
+// TestStartKeepsAnUnreadHostsSwarms: an index that starts while a host's catalog can't be read, the host restarting
+// beside it say, lists the swarms that host's last whole read listed once ReadyWait has passed, by id and by address,
+// never answering that it doesn't know them; a whole read that no longer lists one is what a later start keeps.
+func TestStartKeepsAnUnreadHostsSwarms(t *testing.T) {
+	a := newFakeHost(t)
+	a.set("alpha", a.password(t, "alpha"))
+	id := a.swarm(t, "alpha")
+	dir := t.TempDir()
+	start := func() *Index {
+		x := quiet(New(dir, func() ([]string, error) { return []string{a.srv.URL}, nil }))
+		x.LocalPeers = true
+		return x
+	}
+	get := func(x *Index, path string) int {
+		rec := httptest.NewRecorder()
+		x.Handler().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		return rec.Code
+	}
+	lookup := "/v1/lookup?host=" + url.QueryEscape(strings.TrimPrefix(a.srv.URL, "http://")) + "&handle=alpha"
+	x := start()
+	x.Discover(context.Background())
+	if !x.Ready() || get(x, "/v1/swarms/"+id) != http.StatusOK {
+		t.Fatal("the first start never listed the swarm")
+	}
+
+	a.down = true
+	y := start()
+	y.Discover(context.Background())
+	if y.Ready() || get(y, "/v1/swarms/"+id) != http.StatusServiceUnavailable {
+		t.Fatal("a start with the catalog unread answered before ReadyWait")
+	}
+	y.began = time.Now().Add(-ReadyWait)
+	y.Discover(context.Background())
+	if !y.Ready() {
+		t.Fatal("not ready past ReadyWait")
+	}
+	for _, p := range []string{"/v1/swarms/" + id, lookup} {
+		if code := get(y, p); code != http.StatusOK {
+			t.Errorf("past ReadyWait with the catalog unread, %s: %d", p, code)
+		}
+	}
+	var hosts []HostStatus
+	rec := httptest.NewRecorder()
+	y.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/v1/hosts", nil))
+	if json.Unmarshal(rec.Body.Bytes(), &hosts) != nil || len(hosts) != 1 || hosts[0].OK || hosts[0].Error == "" {
+		t.Errorf("/v1/hosts doesn't say the catalog went unread: %s", rec.Body)
+	}
+
+	a.down = false
+	a.set("alpha", nil)
+	y.Discover(context.Background())
+	if get(y, "/v1/swarms/"+id) != http.StatusNotFound {
+		t.Fatal("a whole read that no longer lists the swarm kept it")
+	}
+	a.down = true
+	z := start()
+	z.began = time.Now().Add(-ReadyWait)
+	z.Discover(context.Background())
+	if !z.Ready() || get(z, "/v1/swarms/"+id) != http.StatusNotFound {
+		t.Fatal("a start with the catalog unread listed a swarm its last whole read no longer listed")
+	}
+}

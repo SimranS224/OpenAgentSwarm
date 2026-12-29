@@ -1,8 +1,12 @@
 package index
 
 import (
+	"context"
 	"io"
 	"log"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,5 +55,55 @@ func TestIndexReachesPeersAtPublicAddressesOnly(t *testing.T) {
 	public.mu.Unlock()
 	if tr == nil || tr.b == nil || tr.b.Progress().Entries != 0 {
 		t.Fatalf("the default index read a swarm on loopback: %+v", tr)
+	}
+}
+
+// TestRestartWithTheHostDownServesTheKeptCopy: an index started again while the host of a swarm it follows is down
+// opens the swarm from the copy it kept, without the host, and serves it once ready, by id and by address.
+func TestRestartWithTheHostDownServesTheKeptCopy(t *testing.T) {
+	r := &httpRig{}
+	h, ctx, _, err := rigHost(t, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.createSwarm(state.Genesis{Kind: "swarm.genesis", Name: "kept", Goal: "Be read", Join: state.Join{Mode: "open"},
+		HostKey: h.HostKey(), Policy: state.Policy{Listed: true, MinOpen: 1, MaxOpen: 6000}, Rules: 2}, proto.NewKey()); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	start := func() *Index {
+		x := New(dir, func() ([]string, error) { return []string{r.hostURL}, nil })
+		x.LocalPeers = true
+		x.Refresh, x.CheckpointEvery, x.Log = 300*time.Millisecond, 300*time.Millisecond, log.New(io.Discard, "", 0)
+		x.Clock = func() uint64 { return 0 }
+		return x
+	}
+	x := start()
+	xctx, cancel := context.WithCancel(ctx)
+	go x.Run(xctx)
+	if err := waitFor(60*time.Second, func() bool { d, ok := x.Detail(r.id); return ok && d.Members == 1 }); err != nil {
+		t.Fatalf("the first start never read the swarm: %v", err)
+	}
+	time.Sleep(time.Second) // a checkpoint of the copy
+	cancel()
+	x.live.Wait()
+
+	r.srv.Close()
+	y := start()
+	y.began = time.Now().Add(-ReadyWait)
+	yctx, ycancel := context.WithCancel(ctx)
+	t.Cleanup(func() { ycancel(); y.live.Wait() })
+	y.Discover(yctx)
+	if !y.Ready() {
+		t.Fatal("not ready past ReadyWait")
+	}
+	if d, ok := y.Detail(r.id); !ok || d.Members != 1 {
+		t.Fatalf("with the host down, the kept copy isn't served: %+v %v", d, ok)
+	}
+	rec := httptest.NewRecorder()
+	y.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/v1/lookup?host="+url.QueryEscape(strings.TrimPrefix(r.hostURL,
+		"http://"))+"&handle=kept", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("with the host down, its address: %d %s", rec.Code, rec.Body)
 	}
 }
