@@ -435,10 +435,10 @@ export async function check(page: Page, path: string, row: Expect) {
   if (got === 200) expect(await prefetchOnSight(page), "no link on a swarm's page prefetches its page again on each refresh").toEqual([]);
   // A page's title can arrive after its body, as Next streams the metadata a slow read holds up, and a refresh of the
   // page's data (AutoRefresh, Freshen) writes the head's metadata again, the title gone for that moment: the page must
-  // have its title before axe looks, and axe's word that it has none counts only if it still has none once axe is done.
+  // have its title before axe looks, and axe's word that it has none counts only if the title doesn't come back.
   await expect.poll(() => page.title(), { message: "the page has a title", timeout: 15_000 }).not.toBe("");
   const found = await violations(page, row.name, row.axeSkips);
-  const titled = (await page.title()) !== "";
+  const titled = !found.some((v) => v.startsWith("document-title ")) || (await page.waitForFunction(() => document.title !== "", undefined, { timeout: 15_000 }).then(() => true, () => false));
   expect(found.filter((v) => !(titled && v.startsWith("document-title "))), "no accessibility violations, at any impact").toEqual([]);
   if (row.act) await row.act(page);
   // Firefox lays out MathML as it parses, so a network chunk that ends inside a fraction or a script reports it as
