@@ -766,14 +766,13 @@ func Open(dir string) (*Bridge, error) {
 // cut short), cuts the file there, and the bridge fetches the rest from the host again, so new entries never land
 // behind a broken line.
 func (b *Bridge) loadEntries(limit int64) error {
-	var replayed atomic.Int64
+	var replayed replayAt
 	if prefetchTicksOn && runtime.GOMAXPROCS(0) > 1 {
 		stop, done := make(chan struct{}), make(chan struct{})
 		go func() { defer close(done); prefetchTicks(b.entries.path, &replayed, stop) }()
 		defer func() { close(stop); <-done }()
 	}
 	bad, err := b.entries.scan(limit, func(e host.Entry, line int64) error {
-		replayed.Store(e.Index)
 		before := b.EntryCount()
 		if err := b.applyEntry(e, line); err != nil {
 			return err
@@ -781,6 +780,9 @@ func (b *Bridge) loadEntries(limit int64) error {
 		if b.EntryCount() != before+1 {
 			return fmt.Errorf("the replica holds entry %d already", e.Index)
 		}
+		b.mu.Lock()
+		replayed.at(e.Index, b.st)
+		b.mu.Unlock()
 		return nil
 	})
 	if bad != "" {

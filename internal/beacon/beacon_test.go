@@ -102,3 +102,24 @@ func BenchmarkSign(b *testing.B) {
 		s.Sign(uint64(i))
 	}
 }
+
+// TestVerifiedForgetsTheOldest checks that a full memory of verified signatures keeps the newest half of what it holds
+// and never holds more than its bound.
+func TestVerifiedForgetsTheOldest(t *testing.T) {
+	v := newVerified(100)
+	key := func(i int) (k [32]byte) { k[0], k[1] = byte(i), byte(i>>8); return k }
+	for i := range 1000 {
+		v.add(key(i))
+		if n := len(v.young) + len(v.old); n > 100 {
+			t.Fatalf("%d held after %d, the bound is 100", n, i+1)
+		}
+		for j := max(0, i-49); j <= i; j++ {
+			if !v.has(key(j)) {
+				t.Fatalf("%d forgotten after %d", j, i)
+			}
+		}
+	}
+	if v.has(key(0)) {
+		t.Fatal("the oldest is still held")
+	}
+}

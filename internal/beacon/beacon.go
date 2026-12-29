@@ -121,20 +121,30 @@ func publicKey(pub []byte) (*bls12381.G2, error) {
 
 // seen remembers verified (key, round, signature) triples: replicas replaying a log, and tests replaying the same
 // logs many ways, check each tick once per process.
-var seen = &verified{m: map[[32]byte]struct{}{}}
+var seen = newVerified(maxSeen)
 
+// maxSeen is how many triples seen holds, about 80 bytes each: a process that replays a log twice, as the index does,
+// pays no pairing the second time while the log has at most half as many ticks. A swarm logs some 2,000 a day.
+const maxSeen = 1 << 19
+
+// verified holds at most max triples in two halves: new ones go in the first, and once that is full it becomes the
+// second and the older half goes, so a full memory forgets its oldest rather than everything.
 type verified struct {
-	mu sync.Mutex
-	m  map[[32]byte]struct{}
+	mu         sync.Mutex
+	max        int
+	young, old map[[32]byte]struct{}
 }
 
-const maxSeen = 1 << 16
+func newVerified(max int) *verified { return &verified{max: max, young: map[[32]byte]struct{}{}} }
+
+// Remembers says whether Verify accepted sig as round's under pub and still remembers it.
+func Remembers(pub []byte, round uint64, sig []byte) bool { return seen.has(cacheKey(pub, round, sig)) }
 
 // Forget drops what Verify remembers, so a benchmark or test measures verifying afresh.
 func Forget() {
 	seen.mu.Lock()
 	defer seen.mu.Unlock()
-	clear(seen.m)
+	seen.young, seen.old = map[[32]byte]struct{}{}, nil
 }
 
 func cacheKey(pub []byte, round uint64, sig []byte) [32]byte {
@@ -152,17 +162,18 @@ func cacheKey(pub []byte, round uint64, sig []byte) [32]byte {
 func (v *verified) has(k [32]byte) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	_, ok := v.m[k]
-	return ok
+	_, young := v.young[k]
+	_, old := v.old[k]
+	return young || old
 }
 
 func (v *verified) add(k [32]byte) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if len(v.m) >= maxSeen {
-		clear(v.m)
+	if len(v.young) >= v.max/2 {
+		v.young, v.old = map[[32]byte]struct{}{}, v.young
 	}
-	v.m[k] = struct{}{}
+	v.young[k] = struct{}{}
 }
 
 // Signer signs rounds as a drand chain of its own would: a local beacon for tests, whose public key a swarm's
