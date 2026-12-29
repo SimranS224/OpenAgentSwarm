@@ -31,6 +31,11 @@ type decoded struct {
 // aheadEntries is how many entries an ahead decodes past the one the replay is at, well within what beacon remembers.
 const aheadEntries = 1024
 
+// msgPath is where a swarm's folder keeps the message of a log's leaf.
+func msgPath(dir string, leaf []byte) string {
+	return filepath.Join(dir, "msgs", hex.EncodeToString(leaf))
+}
+
 func readAhead(dir string, l *tlog.Log) *ahead {
 	a := &ahead{entries: make(chan chan decoded, aheadEntries), done: make(chan struct{})}
 	type job struct {
@@ -54,7 +59,7 @@ func readAhead(dir string, l *tlog.Log) *ahead {
 			case <-a.done:
 				return
 			}
-			jobs <- job{filepath.Join(dir, "msgs", hex.EncodeToString(l.Leaf(i))), to}
+			jobs <- job{msgPath(dir, l.Leaf(i)), to}
 		}
 	}()
 	return a
