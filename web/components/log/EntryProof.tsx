@@ -155,7 +155,7 @@ export function EntryProof({ host, handle, swarm, index, id, message, genesis, w
   const [said, tone] = c && st ? headline(st, c, index) : [failed ? `The check couldn't run: ${failed}` : "Checking this entry in your browser…", "neutral" as const];
   const witnessed = !!c && c.seals.some((x) => x.role === "witness") && c.seals.every((x) => x.ok);
   return (
-    <div className={s.proof}>
+    <div className={s.proof} aria-busy={(!c && !failed) || undefined}>
       <p className={`${s.proofHead} ${tone === "good" ? s.good : tone === "bad" ? s.badHead : s.neutral}`} role="status">
         {said}
       </p>
