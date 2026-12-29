@@ -50,8 +50,8 @@ func (r *replayAt) at(i int64, st *state.State) {
 // replay, until it reaches the end or stop closes. It starts once the replay reaches rules 4, whose ticks are the
 // first verified, and passes over the entries the replay is past. It only reads: a tick it can't verify, a line it
 // can't decode, or ticks a later policy.set moved to another key are left to the replay, which checks every tick
-// whatever this did.
-func prefetchTicks(path string, replayed *replayAt, stop <-chan struct{}) {
+// whatever this did. It passes over the first from entries, whose ticks the replay takes as checked.
+func prefetchTicks(path string, replayed *replayAt, from int64, stop <-chan struct{}) {
 	for replayed.key.Load() == nil {
 		select {
 		case <-stop:
@@ -109,7 +109,7 @@ func prefetchTicks(path string, replayed *replayAt, stop <-chan struct{}) {
 			return
 		default:
 		}
-		if n < replayed.index.Load() || !bytes.Contains(line, []byte(`"oas":"clock.tick"`)) {
+		if n < max(from, replayed.index.Load()) || !bytes.Contains(line, []byte(`"oas":"clock.tick"`)) {
 			continue
 		}
 		var e host.Entry

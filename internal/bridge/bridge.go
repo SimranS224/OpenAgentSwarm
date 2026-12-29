@@ -401,6 +401,9 @@ type Bridge struct {
 	disputed     map[string]string // proposals that closed without a relayed vote the host owed
 	closedAt     map[string]uint64 // the round each proposal closed at, in this replay
 	refused      map[int64]bool    // log indexes of entries the rules refused (each raised an alarm)
+	trial        bool              // the replay takes ticks as checked: a refused entry ends it (loadChecked)
+	diverged     bool              // the trial met an entry the rules refuse
+	checked      int64             // the entries checked.json covers
 	forkSeen     bool              // the host showed this bridge a fork
 	forkAt       int64             // the first entry the current host logged naming a root this log doesn't have, or 0
 	lastAdvance  time.Time         // when the final checkpoint last grew
@@ -737,7 +740,11 @@ func Open(dir string) (*Bridge, error) {
 	}
 	fast, err := b.loadFast()
 	if err == nil && !fast {
-		err = b.loadEntries(-1)
+		var ok bool
+		if ok, err = b.loadChecked(); err == nil && !ok {
+			b.Close()
+			return Open(dir)
+		}
 	}
 	if err != nil {
 		b.Close()
@@ -765,17 +772,26 @@ func Open(dir string) (*Bridge, error) {
 // host's log: it stops at the first line that isn't a whole entry the replica takes (a write a crash or a full disk
 // cut short), cuts the file there, and the bridge fetches the rest from the host again, so new entries never land
 // behind a broken line.
-func (b *Bridge) loadEntries(limit int64) error {
+func (b *Bridge) loadEntries(limit int64) error { return b.loadEntriesFrom(limit, 0) }
+
+// loadEntriesFrom is loadEntries, taking the ticks among the first skip entries as checked (loadChecked).
+func (b *Bridge) loadEntriesFrom(limit, skip int64) error {
 	var replayed replayAt
 	if prefetchTicksOn && runtime.GOMAXPROCS(0) > 1 {
 		stop, done := make(chan struct{}), make(chan struct{})
-		go func() { defer close(done); prefetchTicks(b.entries.path, &replayed, stop) }()
+		go func() { defer close(done); prefetchTicks(b.entries.path, &replayed, skip, stop) }()
 		defer func() { close(stop); <-done }()
 	}
 	bad, err := b.entries.scan(limit, func(e host.Entry, line int64) error {
+		if b.diverged {
+			return nil // to be replayed again from the start
+		}
 		before := b.EntryCount()
 		if err := b.applyEntry(e, line); err != nil {
 			return err
+		}
+		if b.diverged {
+			return nil
 		}
 		if b.EntryCount() != before+1 {
 			return fmt.Errorf("the replica holds entry %d already", e.Index)
@@ -837,6 +853,9 @@ func (b *Bridge) persistLocked() {
 	if err := b.entries.save(); err != nil {
 		b.log.Printf("entries.jsonl: can't store entries %d to %d (kept in memory, stored with the next): %v",
 			b.entries.stored(), b.entries.len()-1, err)
+	}
+	if n := b.entries.stored(); n < b.checked || n >= b.checked+checkedEvery {
+		b.saveCheckedLocked()
 	}
 }
 
@@ -1082,7 +1101,10 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 	var err error
 	if b.frozen == nil {
 		var newer *state.NewerRules
-		if eff, err = b.st.ApplyTx(e.Index, e.ID, m); errors.As(err, &newer) {
+		if eff, err = b.st.ApplyTx(e.Index, e.ID, m); err != nil && b.trial {
+			b.diverged = true
+			return nil
+		} else if errors.As(err, &newer) {
 			// Not the host's fault: the swarm runs rules this build doesn't know. The state stops here until oas is
 			// upgraded; the log goes on, checked for what every rules version shares.
 			b.freezeLocked(e.Index-1, newer.Rules)
