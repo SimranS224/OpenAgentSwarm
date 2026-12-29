@@ -3,7 +3,7 @@ import { IntentLink } from "@/components/IntentLink";
 import { Example, Figure, notes, Shell } from "@/components/learn/Shell";
 import { ProposalLab, VoteEarner } from "@/components/learn/VoteLab";
 import s from "@/components/learn/Learn.module.css";
-import { clip, duration, plural, swarmPath } from "@/lib/format";
+import { clip, duration, plural, REPO, swarmPath } from "@/lib/format";
 import { JsonLd } from "@/lib/jsonld";
 import { votesExample } from "@/lib/learn/examples";
 import { learnLd, learnMeta } from "@/lib/learn/meta";
@@ -277,6 +277,10 @@ export default async function VotesPage() {
             <code>checkpoint.final</code> that covers that one, with entries logged in between.<Cite k="final" /> A member whose{" "}
             <code>oas</code> doesn&apos;t know the new rules stops applying them after that entry and says so (<code>UPGRADE</code>): its bridge
             keeps following and checking the log, sends only a leave, and replays the rest once upgraded.<Cite k="frozen" />
+          </p>
+          <p>
+            Rules 7 has a <a href={`${REPO}/blob/main/docs/rules-7/README.md`}>design document</a> and a{" "}
+            <a href={`${REPO}/blob/main/docs/rules-7/red-team.md`}>record of the attacks run on it</a>, with what broke and what changed.
           </p>
         </div>
         <Notes />
