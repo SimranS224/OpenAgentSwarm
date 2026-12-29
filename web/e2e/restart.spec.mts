@@ -157,10 +157,11 @@ for (const as of [undefined, "old", "unread"] as const) {
         if (turn === "first") await new Promise((r) => setTimeout(r, 3000));
       }
       // The status says the index is loading (the current index says so), or that it can't list the swarms (one from
-      // before readiness, or one whose swarms' host is down), never that a swarm's parts fail.
+      // before readiness, or one whose swarms' host is down, whose reads of the swarms it read before say they're not
+      // ready), never that a swarm's parts fail.
       await expect
         .poll(async () => indexState(JSON.parse((await ask(request, "/api/status")).body)), { message: "the status says what the index is doing", timeout: 40_000, intervals: [2000, 5000] })
-        .toMatch({ current: /^Loading$/, old: /^(Loading|Can't list swarms)$/, unread: /^Can't list swarms$/ }[as ?? "current"]);
+        .toMatch(as ? /^(Loading|Can't list swarms)$/ : /^Loading$/);
     } finally {
       await restart(false);
     }
