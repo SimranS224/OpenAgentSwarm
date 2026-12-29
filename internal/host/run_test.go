@@ -142,8 +142,13 @@ func TestAReplayStillChecksEveryTick(t *testing.T) {
 	if _, err := s.log.Append(leaf); err != nil {
 		t.Fatal(err)
 	}
-	if r := reopen(); r.st.Round != round {
-		t.Fatalf("restarted, the host took a tick at round %d with another round's signature", r.st.Round)
+	for range 2 { // the first start finds a checked.json of the start before the tick was logged
+		if r := reopen(); r.st.Round != round {
+			t.Fatalf("restarted, the host took a tick at round %d with another round's signature", r.st.Round)
+		}
+		if _, err := os.Stat(filepath.Join(s.dir, checkedFile)); err == nil {
+			t.Fatal("the host says the rules took every entry of a log whose last they refuse")
+		}
 	}
 
 	if err := os.Remove(filepath.Join(s.dir, "msgs", fmt.Sprintf("%x", s.log.Leaf(7)))); err != nil {

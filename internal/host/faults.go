@@ -197,6 +197,7 @@ func (s *Swarm) ForceAppend(m proto.Message) (int64, error) {
 		return 0, err
 	}
 	s.st.Entries = index + 1
+	s.checked = -1 // the rules refuse it
 	s.sinceTick++
 	for ch := range s.subs {
 		select {

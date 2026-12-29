@@ -1013,7 +1013,14 @@ type State struct {
 	tickMap   *tickMap          // the state map the latest rules-4 tick committed to (statemap.go)
 	tickMaps  []*tickMap        // the latest keepTicks of them, oldest first (snapshot.go)
 	keepTicks int               // how many tick maps to keep, if not only the latest (KeepTicks)
+	checked   int64             // the ticks of the entries before it aren't checked again (TicksChecked)
 }
+
+// TicksChecked has Apply take the clock ticks among a log's first n entries without computing the state root each
+// names or verifying its beacon signature, which is nearly all a replay costs. It is for a replica replaying a log it
+// has applied whole before, refusing nothing; the ticks after them, which it still checks, then show that the replay
+// came to the same state. It keeps no map of a tick it doesn't check.
+func (s *State) TicksChecked(n int64) { s.checked = n }
 
 // AcceptRecord records an accepted task for the weekly activity leaf.
 type AcceptRecord struct {
@@ -1638,8 +1645,11 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 	if err := s.committeeTick(t.Round); err != nil {
 		return err
 	}
-	if root := s.Root(); t.Root != root {
-		return fmt.Errorf("tick claims state root %s, replay gives %s", t.Root, root)
+	checked := index < s.checked
+	if !checked {
+		if root := s.Root(); t.Root != root {
+			return fmt.Errorf("tick claims state root %s, replay gives %s", t.Root, root)
+		}
 	}
 	if err := s.checkDrawTick(t.Round, t.Sig); err != nil {
 		return err
@@ -1653,12 +1663,14 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 	if err := s.checkAuditTick(t.Round, t.Sig); err != nil {
 		return err
 	}
-	if s.RulesIn() >= 4 {
+	if s.RulesIn() >= 4 && !checked {
 		if _, err := s.VerifyBeacon(t.Round, t.Sig); err != nil {
 			return err
 		}
 	}
-	s.snapTick(index, id, t.Round, t.Root)
+	if !checked {
+		s.snapTick(index, id, t.Round, t.Root)
+	}
 	if s.Round == 0 && s.CommitteeOn() != nil {
 		s.TermRound = t.Round // the swarm's first tick starts its host's term
 	}

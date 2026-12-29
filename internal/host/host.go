@@ -127,6 +127,7 @@ type Swarm struct {
 	st        *state.State
 	exits     []int64 // the log indexes of the host.exit entries the rules took, which cards carry
 	outdated  bool    // the swarm moved to rules this host doesn't apply, and its log says so
+	checked   int64   // the log's first entries checked.json covers, or -1 if the rules refused one (checked.go)
 	subs      map[chan int64]bool
 	sinceTick int
 	tickTry   time.Time   // when this host last ticked the swarm, or tried to before a member's entry
@@ -265,21 +266,56 @@ func (h *Host) load(handle string) (*Swarm, error) {
 		l.Close()
 		return nil, nil
 	}
-	s := &Swarm{Handle: handle, dir: dir, log: l, st: h.newState(), subs: map[chan int64]bool{},
+	start := time.Now()
+	skip := h.ticksChecked(dir, l)
+	s, refused, err := h.replay(handle, dir, l, skip)
+	if err == nil && refused && skip > 0 {
+		log.Printf("swarm %s: its log doesn't replay as it did when this host checked it; checking every tick", handle)
+		skip = 0
+		s, refused, err = h.replay(handle, dir, l, 0)
+	}
+	if err != nil {
+		l.Close()
+		return nil, err
+	}
+	log.Printf("swarm %s: replayed %d entries in %s, taking the ticks of the first %d as checked before", handle,
+		l.Size(), time.Since(start).Round(time.Millisecond), skip)
+	if refused {
+		s.checked = -1
+		os.Remove(filepath.Join(dir, checkedFile))
+	} else {
+		s.saveChecked()
+	}
+	s.ID = s.st.SwarmID
+	s.tenure.Store(int64(s.st.Tenure))
+	s.open.Store(s.st.Join.Mode == "open")
+	return s, nil
+}
+
+// replay applies a swarm's log to an empty replica, taking the ticks among its first skip entries as checked, and says
+// whether the rules refused an entry. With skip set it stops at the first one refused: its state isn't to be used.
+func (h *Host) replay(handle, dir string, l *tlog.Log, skip int64) (s *Swarm, refused bool, err error) {
+	s = &Swarm{Handle: handle, dir: dir, log: l, st: h.newState(), subs: map[chan int64]bool{},
 		rate: map[string][]time.Time{}, cosigned: map[int64][]byte{}, h: h}
+	s.st.TicksChecked(skip)
 	ahead := readAhead(dir, l)
 	defer ahead.stop()
 	for i := int64(0); i < l.Size(); i++ {
 		m, err := ahead.next()
 		if err != nil {
-			return nil, fmt.Errorf("entry %d: %w", i, err)
+			return nil, false, fmt.Errorf("entry %d: %w", i, err)
 		}
 		id := "sha256:" + hex.EncodeToString(l.Leaf(i))
 		// The host validated every entry before appending it, so replay applies in place instead of copying the
 		// state per entry (which made restarts of busy swarms slow). A rule change that now rejects an old entry
 		// is still reported.
 		var newer *state.NewerRules
-		if eff, err := s.st.Apply(i, id, m); errors.As(err, &newer) {
+		eff, err := s.st.Apply(i, id, m)
+		if err != nil && skip > 0 {
+			return nil, true, nil
+		}
+		refused = refused || err != nil
+		if errors.As(err, &newer) {
 			if !s.outdated {
 				s.outdated = true
 				log.Printf("swarm %s: %v; it serves the %d entries it holds", handle,
@@ -290,14 +326,11 @@ func (h *Host) load(handle string) (*Swarm, error) {
 		} else if eff.Kind == "host.exit" {
 			s.exits = append(s.exits, i)
 		}
-		if s.st.RulesIn() >= 4 {
+		if s.st.RulesIn() >= 4 && i >= skip {
 			ahead.verify(s.st.BeaconKey())
 		}
 	}
-	s.ID = s.st.SwarmID
-	s.tenure.Store(int64(s.st.Tenure))
-	s.open.Store(s.st.Join.Mode == "open")
-	return s, nil
+	return s, refused, nil
 }
 
 // Import takes over a swarm after an exit: it carries the entries up to the exit's base unchanged, so log positions
@@ -357,7 +390,9 @@ func (h *Host) Import(ctx context.Context, handle string, entries iter.Seq2[Entr
 		if _, err := l.Stage(leaf); err != nil {
 			return fail(err)
 		}
-		if eff, err := s.st.Apply(n, e.ID, m); err == nil && eff.Kind == "host.exit" {
+		if eff, err := s.st.Apply(n, e.ID, m); err != nil {
+			s.checked = -1
+		} else if eff.Kind == "host.exit" {
 			s.exits = append(s.exits, n)
 		}
 		n++
@@ -548,6 +583,9 @@ func (s *Swarm) appendAsIsLocked(m proto.Message) (int64, string, error) {
 		return 0, "", err
 	}
 	s.st.Keep()
+	if s.checked >= 0 && index+1-s.checked >= checkedEvery {
+		s.saveChecked()
+	}
 	s.recent.putEntry(index, id, canonical)
 	s.tenure.Store(int64(s.st.Tenure))
 	s.open.Store(s.st.Join.Mode == "open")
