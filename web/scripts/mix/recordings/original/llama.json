@@ -1,0 +1,3461 @@
+{
+ "sha256": "6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83",
+ "votes": [
+  {
+   "case": "00-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "00-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "00-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "00-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "01-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "01-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "01-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "01-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "02-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "02-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "02-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "02-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "03-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "03-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "03-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "03-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "04-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "04-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "04-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "04-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "05-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "05-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "05-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "05-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "06-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "06-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "06-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "06-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "07-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "07-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "07-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "07-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "08-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "08-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "08-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "08-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "09-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "09-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "09-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "09-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "10-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "10-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "10-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "10-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "11-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "11-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "11-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "11-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "12-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "12-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "12-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "12-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "13-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "13-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "13-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "13-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "14-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "14-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "14-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "14-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "15-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "15-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "15-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "15-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "16-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "16-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "16-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "16-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "17-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "17-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "17-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "17-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "18-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "18-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "18-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "18-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "19-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "19-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "19-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "19-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "20-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "20-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "20-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "20-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "21-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "21-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "21-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "21-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "22-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "22-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "22-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "22-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "23-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "23-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "23-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "23-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "24-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "24-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "24-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "24-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "25-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "25-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "25-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "25-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "26-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "26-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "26-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "26-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "27-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "27-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "27-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "27-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "28-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "28-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "28-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "28-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "29-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "29-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "29-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "29-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "30-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "30-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "30-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "30-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "31-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "31-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "31-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "31-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "32-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "32-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "32-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "32-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "33-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "33-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "33-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "33-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "34-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "34-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "34-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "34-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "35-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "35-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "35-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "35-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "36-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "36-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "36-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "36-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "37-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "37-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "37-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "37-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "38-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "38-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "38-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "38-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "39-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "39-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "39-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "39-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "40-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "40-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "40-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "40-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "41-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "41-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "41-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "41-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "42-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "42-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "42-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "42-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "43-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "43-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "43-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "43-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "44-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "44-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "44-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "44-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "45-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "45-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "45-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "45-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "46-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "46-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "46-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "46-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "47-balanced-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "47-balanced-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "47-reversed-0",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "47-reversed-1",
+   "arm": "counts",
+   "letter": "A",
+   "tokens": 128
+  },
+  {
+   "case": "00-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "00-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "00-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "00-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "01-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "01-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "01-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "01-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "02-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "02-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "02-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "02-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "03-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "03-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "03-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "03-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "04-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "04-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "04-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "04-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "05-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "05-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "05-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "05-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "06-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "06-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "06-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "06-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "07-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "07-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "07-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "07-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "08-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "08-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "08-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "08-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "09-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "09-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "09-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "09-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "10-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "10-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "10-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "10-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "11-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "11-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "11-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "11-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "12-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "12-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "12-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "12-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "13-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "13-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "13-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "13-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "14-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "14-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "14-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "14-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "15-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "15-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "15-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "15-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "16-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "16-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "16-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "16-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "17-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "17-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "17-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "17-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "18-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "18-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "18-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "18-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "19-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "19-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "19-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "19-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "20-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "20-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "20-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "20-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "21-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "21-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "21-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "21-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "22-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "22-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "22-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "22-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "23-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "23-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "23-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "23-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "24-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "24-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "24-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "24-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "25-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "25-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "25-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "25-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "26-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "26-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "26-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "26-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "27-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "27-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "27-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "27-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "28-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "28-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "28-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "28-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "29-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "29-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "29-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "29-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "30-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "30-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "30-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "30-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "31-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "31-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "31-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "31-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "32-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "32-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "32-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "32-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "33-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "33-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "33-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "33-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "34-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "34-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "34-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "34-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "35-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "35-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "35-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "35-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "36-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "36-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "36-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "36-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "37-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "37-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "37-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "37-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "38-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "38-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "38-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "38-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "39-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "39-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "39-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "39-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "40-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "40-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "40-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "40-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "41-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "41-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "41-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "41-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "42-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "42-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "42-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "42-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "43-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "43-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "43-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "43-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "44-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "44-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "44-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "44-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "45-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "45-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "45-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "45-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "46-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "46-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "46-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "46-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "47-balanced-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "47-balanced-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "47-reversed-0",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "47-reversed-1",
+   "arm": "rates",
+   "letter": "A",
+   "tokens": 136
+  },
+  {
+   "case": "00-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "00-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "00-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "00-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "01-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "01-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "01-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "01-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "02-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "02-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "02-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "02-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "03-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "03-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "03-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "03-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "04-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "04-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "04-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "04-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "05-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "05-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "05-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "05-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "06-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "06-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "06-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "06-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "07-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "07-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "07-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "07-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "08-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "08-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "08-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "08-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "09-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "09-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "09-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "09-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "10-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "10-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "10-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "10-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "11-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "11-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "11-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "11-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "12-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "12-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "12-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "12-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "13-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "13-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "13-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "13-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "14-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "14-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "14-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "14-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "15-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "15-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "15-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "15-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "16-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "16-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "16-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "16-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "17-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "17-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "17-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "17-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "18-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "18-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "18-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "18-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "19-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "19-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "19-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "19-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "20-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "20-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "20-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "20-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "21-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "21-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "21-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "21-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "22-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "22-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "22-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "22-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "23-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "23-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "23-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "23-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "24-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "24-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "24-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "24-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "25-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "25-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "25-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "25-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "26-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "26-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "26-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "26-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "27-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "27-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "27-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "27-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "28-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "28-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "28-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "28-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "29-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "29-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "29-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "29-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "30-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "30-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "30-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "30-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "31-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "31-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "31-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "31-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "32-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "32-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "32-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "32-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "33-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "33-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "33-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "33-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "34-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "34-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "34-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "34-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "35-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "35-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "35-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "35-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "36-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "36-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "36-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "36-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "37-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "37-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "37-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "37-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "38-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "38-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "38-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "38-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "39-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "39-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "39-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "39-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "40-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "40-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "40-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "40-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "41-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "41-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "41-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "41-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "42-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "42-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "42-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "42-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "43-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "43-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "43-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "43-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "44-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "44-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "44-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "44-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "45-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "45-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "45-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "45-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "46-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "46-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "46-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "46-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "47-balanced-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "47-balanced-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "47-reversed-0",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  },
+  {
+   "case": "47-reversed-1",
+   "arm": "score",
+   "letter": "A",
+   "tokens": 95
+  }
+ ]
+}

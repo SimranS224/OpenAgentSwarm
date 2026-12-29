@@ -1,0 +1,4 @@
+routine t-0f8fc3458f accepted
+complex t-a461c68e29 accepted
+combine t-a16dabcf2a accepted
+Four replicas agree on sha256:ab959b16dca13880c884340e79cd3ae1b5fbe007cde2215a821f0976655c045b

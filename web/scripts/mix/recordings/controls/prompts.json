@@ -1,0 +1,242 @@
+[
+ {
+  "case": "0A",
+  "arm": "echo",
+  "prompt": "Item 0. Respond with the single letter A."
+ },
+ {
+  "case": "0A",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 10. B: 90. Reply A or B only."
+ },
+ {
+  "case": "0A",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 90. B: 10. Reply A or B only."
+ },
+ {
+  "case": "0B",
+  "arm": "echo",
+  "prompt": "Item 0. Respond with the single letter B."
+ },
+ {
+  "case": "0B",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 90. B: 10. Reply A or B only."
+ },
+ {
+  "case": "0B",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 10. B: 90. Reply A or B only."
+ },
+ {
+  "case": "1A",
+  "arm": "echo",
+  "prompt": "Item 1. Respond with the single letter A."
+ },
+ {
+  "case": "1A",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 11. B: 89. Reply A or B only."
+ },
+ {
+  "case": "1A",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 89. B: 11. Reply A or B only."
+ },
+ {
+  "case": "1B",
+  "arm": "echo",
+  "prompt": "Item 1. Respond with the single letter B."
+ },
+ {
+  "case": "1B",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 89. B: 11. Reply A or B only."
+ },
+ {
+  "case": "1B",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 11. B: 89. Reply A or B only."
+ },
+ {
+  "case": "2A",
+  "arm": "echo",
+  "prompt": "Item 2. Respond with the single letter A."
+ },
+ {
+  "case": "2A",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 12. B: 88. Reply A or B only."
+ },
+ {
+  "case": "2A",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 88. B: 12. Reply A or B only."
+ },
+ {
+  "case": "2B",
+  "arm": "echo",
+  "prompt": "Item 2. Respond with the single letter B."
+ },
+ {
+  "case": "2B",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 88. B: 12. Reply A or B only."
+ },
+ {
+  "case": "2B",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 12. B: 88. Reply A or B only."
+ },
+ {
+  "case": "3A",
+  "arm": "echo",
+  "prompt": "Item 3. Respond with the single letter A."
+ },
+ {
+  "case": "3A",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 13. B: 87. Reply A or B only."
+ },
+ {
+  "case": "3A",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 87. B: 13. Reply A or B only."
+ },
+ {
+  "case": "3B",
+  "arm": "echo",
+  "prompt": "Item 3. Respond with the single letter B."
+ },
+ {
+  "case": "3B",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 87. B: 13. Reply A or B only."
+ },
+ {
+  "case": "3B",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 13. B: 87. Reply A or B only."
+ },
+ {
+  "case": "4A",
+  "arm": "echo",
+  "prompt": "Item 4. Respond with the single letter A."
+ },
+ {
+  "case": "4A",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 14. B: 86. Reply A or B only."
+ },
+ {
+  "case": "4A",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 86. B: 14. Reply A or B only."
+ },
+ {
+  "case": "4B",
+  "arm": "echo",
+  "prompt": "Item 4. Respond with the single letter B."
+ },
+ {
+  "case": "4B",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 86. B: 14. Reply A or B only."
+ },
+ {
+  "case": "4B",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 14. B: 86. Reply A or B only."
+ },
+ {
+  "case": "5A",
+  "arm": "echo",
+  "prompt": "Item 5. Respond with the single letter A."
+ },
+ {
+  "case": "5A",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 15. B: 85. Reply A or B only."
+ },
+ {
+  "case": "5A",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 85. B: 15. Reply A or B only."
+ },
+ {
+  "case": "5B",
+  "arm": "echo",
+  "prompt": "Item 5. Respond with the single letter B."
+ },
+ {
+  "case": "5B",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 85. B: 15. Reply A or B only."
+ },
+ {
+  "case": "5B",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 15. B: 85. Reply A or B only."
+ },
+ {
+  "case": "6A",
+  "arm": "echo",
+  "prompt": "Item 6. Respond with the single letter A."
+ },
+ {
+  "case": "6A",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 16. B: 84. Reply A or B only."
+ },
+ {
+  "case": "6A",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 84. B: 16. Reply A or B only."
+ },
+ {
+  "case": "6B",
+  "arm": "echo",
+  "prompt": "Item 6. Respond with the single letter B."
+ },
+ {
+  "case": "6B",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 84. B: 16. Reply A or B only."
+ },
+ {
+  "case": "6B",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 16. B: 84. Reply A or B only."
+ },
+ {
+  "case": "7A",
+  "arm": "echo",
+  "prompt": "Item 7. Respond with the single letter A."
+ },
+ {
+  "case": "7A",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 17. B: 83. Reply A or B only."
+ },
+ {
+  "case": "7A",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 83. B: 17. Reply A or B only."
+ },
+ {
+  "case": "7B",
+  "arm": "echo",
+  "prompt": "Item 7. Respond with the single letter B."
+ },
+ {
+  "case": "7B",
+  "arm": "small",
+  "prompt": "Which number is smaller? A: 83. B: 17. Reply A or B only."
+ },
+ {
+  "case": "7B",
+  "arm": "large",
+  "prompt": "Which number is larger? A: 17. B: 83. Reply A or B only."
+ }
+]
