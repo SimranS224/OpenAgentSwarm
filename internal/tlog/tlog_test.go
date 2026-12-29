@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -300,5 +301,54 @@ func TestCheckpointStateLine(t *testing.T) {
 		if _, err := host.CheckpointWith("origin", 3, sumtlog.Hash{1}, bad); err == nil {
 			t.Errorf("signed the extension %q", bad)
 		}
+	}
+}
+
+// TestStagedEntriesAreTheLogs stages entries beside appended ones: the root, and the log reopened, are those of a log
+// that appended each.
+func TestStagedEntriesAreTheLogs(t *testing.T) {
+	dir := t.TempDir()
+	staged, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appended, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer appended.Close()
+	const n = 37
+	for i := range n {
+		leaf := LeafFor(fmt.Appendf(nil, "entry %d", i))
+		add := staged.Stage
+		if i >= 30 {
+			add = staged.Append
+		}
+		if at, err := add(leaf); err != nil || at != int64(i) {
+			t.Fatalf("entry %d went in at %d: %v", i, at, err)
+		}
+		if _, err := appended.Append(leaf); err != nil {
+			t.Fatal(err)
+		}
+		if i == 29 {
+			if err := staged.Sync(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	want, err := appended.Root(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := staged.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if got, err := again.Root(n); err != nil || got != want || again.Size() != n {
+		t.Fatalf("the staged log reopens with %d entries and root %v (%v), want %d and %v", again.Size(), got, err, n, want)
 	}
 }
