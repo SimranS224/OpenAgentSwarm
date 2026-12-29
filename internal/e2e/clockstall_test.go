@@ -36,12 +36,14 @@ func TestIndexShowsAStalledClock(t *testing.T) {
 	goWait(t, ctx, func(ctx context.Context) { fb.Follow(ctx) })
 
 	x := index.New(filepath.Join(t.TempDir(), "index"), func() ([]string, error) { return []string{r.url}, nil })
+	x.LocalPeers = true
 	x.Refresh, x.CheckpointEvery = 300*time.Millisecond, 300*time.Millisecond
 	// The fake beacon moves a round every 100 ms, so a stall of ten rounds takes a second. Its chain is the one the
 	// host's card names: none, as a host on a private beacon names.
 	x.Drand, x.ClockEvery, x.StallAfter = drand.New(drandURL), 200*time.Millisecond, 10*proto.RoundDuration
 	goWait(t, ctx, func(ctx context.Context) { x.Run(ctx) })
 	other := index.New(filepath.Join(t.TempDir(), "other"), func() ([]string, error) { return []string{r.url}, nil })
+	other.LocalPeers = true
 	other.Refresh, other.CheckpointEvery = x.Refresh, x.CheckpointEvery
 	other.Drand, other.DrandChain, other.ClockEvery, other.StallAfter = x.Drand, proto.DrandChain, x.ClockEvery, x.StallAfter
 	goWait(t, ctx, func(ctx context.Context) { other.Run(ctx) })

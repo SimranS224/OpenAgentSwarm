@@ -41,6 +41,7 @@ func TestARemovalCaseOnTheBench(t *testing.T) {
 	founder := proto.NewKey()
 	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, Voting: "all", Lease: 60000}, 7)
 	x := index.New(filepath.Join(t.TempDir(), "index"), func() ([]string, error) { return []string{r.url}, nil })
+	x.LocalPeers = true
 	x.Refresh, x.CheckpointEvery = 300*time.Millisecond, 300*time.Millisecond
 	x.Clock = func() uint64 { return 0 }
 	goWait(t, ctx, func(ctx context.Context) { x.Run(ctx) })

@@ -174,11 +174,15 @@ func (r *rehearsal) in(s string) string {
 		s = strings.ReplaceAll(s, sv.listen, fmt.Sprintf("127.0.0.1:%d", sv.port))
 	}
 	s = strings.ReplaceAll(s, "/usr/local/bin/oas", r.bin)
+	// Every address here is a port on loopback, which an index reaches only when told to.
+	s = strings.ReplaceAll(s, " index serve ", " index serve "+localPeers)
 	for _, dir := range []string{"/var/lib/oas", "/etc/systemd/system"} {
 		s = strings.ReplaceAll(s, dir, filepath.Join(r.root, "fs", dir))
 	}
 	return s
 }
+
+const localPeers = "--public-peers=false "
 
 // out reads what the rehearsal printed back into the guide's addresses, folders and homes.
 func (r *rehearsal) out(s string) string {
@@ -190,6 +194,7 @@ func (r *rehearsal) out(s string) string {
 		s = strings.ReplaceAll(s, fmt.Sprintf("127.0.0.1:%d", sv.port), sv.listen)
 	}
 	s = strings.ReplaceAll(s, r.bin, "/usr/local/bin/oas")
+	s = strings.ReplaceAll(s, " index serve "+localPeers, " index serve ")
 	s = strings.ReplaceAll(s, filepath.Join(r.root, "fs"), "")
 	for m, home := range machineHomes {
 		s = strings.ReplaceAll(s, filepath.Join(r.root, m), home)

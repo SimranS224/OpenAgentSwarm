@@ -1032,6 +1032,12 @@
           "usage": "the longest the count of who holds a repository's lines rests after a file, resting as long as the file took (0: none)"
         },
         {
+          "name": "public-peers",
+          "type": "bool",
+          "default": "true",
+          "usage": "reach hosts, the cards they list and the relays, witnesses and standbys swarms name at public addresses only, as an index on the internet should; off for an index on one machine over hosts on loopback"
+        },
+        {
           "name": "refresh",
           "type": "duration",
           "default": "1m0s",

@@ -131,6 +131,7 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 
 	indexDir := filepath.Join(t.TempDir(), "index")
 	x := index.New(indexDir, func() ([]string, error) { return []string{r.url}, nil })
+	x.LocalPeers = true
 	x.Refresh, x.CheckpointEvery = 300*time.Millisecond, 300*time.Millisecond
 	x.Clock = func() uint64 { return 0 } // the fake beacon's rounds are far behind the wall clock: use the log's ticks
 	goWait(t, ctx, func(ctx context.Context) { x.Run(ctx) })

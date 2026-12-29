@@ -75,6 +75,7 @@ func TestIndexCreditsLinesToTheTasksThatWroteThem(t *testing.T) {
 	})
 
 	x := index.New(filepath.Join(t.TempDir(), "index"), func() ([]string, error) { return []string{r.url}, nil })
+	x.LocalPeers = true
 	x.Refresh, x.CheckpointEvery = 300*time.Millisecond, 300*time.Millisecond
 	x.Clock = func() uint64 { return 0 }
 	goWait(t, ctx, func(ctx context.Context) { x.Run(ctx) })

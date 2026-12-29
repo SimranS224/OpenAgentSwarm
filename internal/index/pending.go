@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/peernet"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
@@ -22,7 +23,10 @@ const MaxPendingBundle = 16 << 20
 
 var digestRe = regexp.MustCompile(`^sha256:([0-9a-f]{64})$`)
 
-var pendingClient = &http.Client{Timeout: time.Minute}
+var (
+	pendingClient       = &http.Client{Timeout: time.Minute}
+	publicPendingClient = peernet.Client(time.Minute)
+)
 
 // pendingDir is the bare repository holding the code of a repository's submissions waiting for review. It borrows the
 // mirror's objects, so a bundle's base is there, and is kept apart from the mirror: no reviewer has seen what it holds,
@@ -173,7 +177,11 @@ func (x *Index) fetchPending(ctx context.Context, swarmURL, dir, ref string, g *
 	if err != nil {
 		return err
 	}
-	resp, err := pendingClient.Do(req)
+	hc := publicPendingClient
+	if x.LocalPeers {
+		hc = pendingClient
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return err
 	}

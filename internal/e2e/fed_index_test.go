@@ -25,6 +25,7 @@ func TestFederationThroughTheIndex(t *testing.T) {
 	}
 	federationParentAndChild(t, nil, func(f fedRun) {
 		x := index.New(filepath.Join(t.TempDir(), "index"), func() ([]string, error) { return []string{f.r.url}, nil })
+		x.LocalPeers = true
 		x.Refresh, x.CheckpointEvery = 300*time.Millisecond, 300*time.Millisecond
 		goWait(t, f.ctx, func(ctx context.Context) { x.Run(ctx) })
 		api := httptest.NewServer(x.Handler())

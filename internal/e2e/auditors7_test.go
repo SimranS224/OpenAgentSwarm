@@ -50,6 +50,7 @@ func TestAnAuditorThroughTheHost(t *testing.T) {
 		Review:  &state.ReviewPolicy{Delay: 1, Window: 20, Draws: 1},
 		Windows: map[string]state.Window{"role.create": {Min: 1, Max: 6000}, "role.grant": {Min: 1, Max: 40}}}, 7)
 	x := index.New(filepath.Join(t.TempDir(), "index"), func() ([]string, error) { return []string{r.url}, nil })
+	x.LocalPeers = true
 	x.Refresh, x.CheckpointEvery = 300*time.Millisecond, 300*time.Millisecond
 	x.Clock = func() uint64 { return 0 }
 	goWait(t, ctx, func(ctx context.Context) { x.Run(ctx) })

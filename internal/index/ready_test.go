@@ -20,6 +20,7 @@ func TestIndexAnswersLoadingUntilReady(t *testing.T) {
 	a.set("alpha", a.password(t, "alpha"))
 	id := a.swarm(t, "alpha")
 	x := quiet(New(t.TempDir(), func() ([]string, error) { return []string{a.srv.URL, b.srv.URL}, nil }))
+	x.LocalPeers = true
 	h := x.Handler()
 	get := func(path string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
@@ -102,6 +103,7 @@ func TestReadyAfterReadyWait(t *testing.T) {
 	a := newFakeHost(t)
 	a.down = true
 	x := quiet(New(t.TempDir(), func() ([]string, error) { return []string{a.srv.URL}, nil }))
+	x.LocalPeers = true
 	x.Discover(context.Background())
 	if x.Ready() {
 		t.Fatal("ready with the only host's catalog unread")

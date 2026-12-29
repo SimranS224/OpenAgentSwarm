@@ -195,6 +195,7 @@ func TestConstitutionalVoteThroughTheHost(t *testing.T) {
 	// nothing, their signed yes votes, its proposer's signature and the people rule's decision, each counted vote with
 	// the signature the state holds, which the index read in its entry.
 	x := index.New(filepath.Join(t.TempDir(), "index"), func() ([]string, error) { return []string{r.url}, nil })
+	x.LocalPeers = true
 	x.Refresh, x.CheckpointEvery = 300*time.Millisecond, 300*time.Millisecond
 	x.Clock = func() uint64 { return 0 }
 	goWait(t, ctx, func(ctx context.Context) { x.Run(ctx) })

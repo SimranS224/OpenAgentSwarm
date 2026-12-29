@@ -479,6 +479,7 @@ func peopleRig(t *testing.T) (*httpRig, map[string]*bridge.Bridge, context.Conte
 		wg.Go(func() { b.Follow(ctx) })
 	}
 	x := New(dirs["index"], func() ([]string, error) { return []string{r.hostURL}, nil })
+	x.LocalPeers = true
 	x.Refresh, x.CheckpointEvery, x.Log = 300*time.Millisecond, 300*time.Millisecond, log.New(io.Discard, "", 0)
 	x.Clock = func() uint64 { return 0 }
 	wg.Go(func() { x.Run(ctx) })

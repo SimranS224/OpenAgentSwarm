@@ -61,6 +61,7 @@ func bundleHost(t *testing.T, extra int) (*Index, string, *state.GitChange, stri
 	mirror := filepath.Join(t.TempDir(), "mirror.git")
 	run(t, t.TempDir(), "init", "-q", "--bare", mirror)
 	x := New(t.TempDir(), nil)
+	x.LocalPeers = true
 	dir := x.pendingDir("s", "r")
 	if err := x.initPending(context.Background(), dir, mirror); err != nil {
 		t.Fatal(err)
@@ -88,5 +89,14 @@ func TestFetchPendingRefusesABundleOfManyBranches(t *testing.T) {
 	g.Bundle = "sha256:" + strings.Repeat("0", 64)
 	if err := x.fetchPending(context.Background(), url, dir, "refs/pending/t-0123456789", g); errors.As(err, &bad) {
 		t.Fatalf("a bundle the host can't serve is tried again: %v", err)
+	}
+}
+
+func TestFetchPendingReachesPublicAddressesOnly(t *testing.T) {
+	x, url, g, dir := bundleHost(t, 0)
+	x.LocalPeers = false
+	if err := x.fetchPending(context.Background(), url, dir, "refs/pending/t-0123456789", g); err == nil ||
+		!strings.Contains(err.Error(), refusedPeer) {
+		t.Fatalf("a pending bundle on loopback is fetched only with LocalPeers: %v", err)
 	}
 }

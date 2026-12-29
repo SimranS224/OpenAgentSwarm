@@ -49,6 +49,7 @@ func TestRules7CheckerFloorThroughTheHost(t *testing.T) {
 	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, Voting: "all", Lease: 60000,
 		Review: &state.ReviewPolicy{Delay: 1, Window: 20, Draws: 1}}, 7)
 	x := index.New(filepath.Join(t.TempDir(), "index"), func() ([]string, error) { return []string{r.url}, nil })
+	x.LocalPeers = true
 	x.Refresh, x.CheckpointEvery = 300*time.Millisecond, 300*time.Millisecond
 	goWait(t, ctx, func(ctx context.Context) { x.Run(ctx) })
 	api := httptest.NewServer(x.Handler())
