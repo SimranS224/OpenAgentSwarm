@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenAgentSwarm research proposal v1",
+  "description": "A draft or unreviewed proposal. Import applies additional UTF-8 byte limits and ignores supplied screening and approval metadata.",
+  "type": "object",
+  "required": ["schema_version", "kind", "proposal"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "kind": { "const": "swarm-job-proposal" },
+    "review_status": { "const": "unreviewed" },
+    "screening": { "type": "object", "description": "Advisory output, recomputed on download." },
+    "proposal": {
+      "type": "object",
+      "required": ["title", "question", "source", "value", "inputs", "mode", "units", "combine", "baseline", "verifier", "controls", "resourceBudget", "measures", "maxWorkers", "maxMinutes"],
+      "properties": {
+        "title": { "$ref": "#/$defs/text" },
+        "question": { "$ref": "#/$defs/text" },
+        "source": { "$ref": "#/$defs/text" },
+        "value": { "$ref": "#/$defs/text" },
+        "inputs": { "enum": ["ready", "blocked", "unknown"] },
+        "mode": { "enum": ["parallel", "independent-review", "sequential", "unknown"] },
+        "units": { "$ref": "#/$defs/text" },
+        "combine": { "$ref": "#/$defs/text" },
+        "baseline": { "$ref": "#/$defs/text" },
+        "verifier": { "$ref": "#/$defs/text" },
+        "controls": { "$ref": "#/$defs/text" },
+        "resourceBudget": { "$ref": "#/$defs/text" },
+        "measures": { "$ref": "#/$defs/text" },
+        "maxWorkers": { "type": "integer", "minimum": 0, "maximum": 64 },
+        "maxMinutes": { "type": "integer", "minimum": 0, "maximum": 1440 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": { "text": { "type": "string", "maxLength": 250000 } }
+}

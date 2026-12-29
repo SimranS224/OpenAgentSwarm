@@ -18,11 +18,23 @@
     "e2e": "node e2e/run.mjs",
     "budgets": "node scripts/budgets.mjs",
     "vitals-lab": "node scripts/vitals-lab.mjs",
-    "verify-check": "node scripts/verify-check.mjs"
+    "verify-check": "node scripts/verify-check.mjs",
+    "check-verifier": "node scripts/verifier-check.mjs",
+    "check-task": "node scripts/task-check.mjs",
+    "validate-task": "node scripts/task-validate.mjs",
+    "review-task-rubric": "node scripts/task-rubric.mjs",
+    "test-task-review": "node --test scripts/research/task-review.test.mjs",
+    "build-submit": "esbuild scripts/swarm-submit.mjs --bundle --platform=node --format=esm --target=node20 --outfile=public/research/swarm-submit.mjs && node scripts/research/build-kit.mjs",
+    "prebuild": "npm run build-submit && npm run build-flow",
+    "predev": "npm run build-submit && npm run build-flow",
+    "pretest-task-review": "npm run build-submit",
+    "presample": "npm run build-submit && npm run build-flow",
+    "build-flow": "esbuild scripts/flow-cli.ts --bundle --platform=node --format=esm --target=node20 --outfile=public/research/flow/verify.mjs --banner:js=\"/* $(cat public/research/flow/LICENSE.txt) */\""
   },
   "dependencies": {
     "@noble/ed25519": "3.2.0",
     "@vercel/analytics": "2.0.1",
+    "fflate": "0.8.4",
     "hast-util-to-jsx-runtime": "2.3.7",
     "hast-util-to-text": "4.0.5",
     "katex": "0.19.1",
@@ -38,6 +50,7 @@
     "remark-parse": "11.0.0",
     "server-only": "0.0.1",
     "shiki": "4.6.0",
+    "smol-toml": "1.9.1",
     "three": "0.187.0",
     "unified": "11.0.5",
     "unist-util-visit": "5.2.0",
@@ -57,6 +70,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@types/three": "0.187.0",
+    "esbuild": "0.28.2",
     "typescript": "5.9.3"
   },
   "engines": {

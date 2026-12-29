@@ -1,0 +1,172 @@
+{
+  "nodes": [
+    {
+      "id": "order24",
+      "year": 2024,
+      "title": "Large Language Models Sensitivity to The Order of Options in Multiple-Choice Questions",
+      "url": "https://aclanthology.org/2024.findings-naacl.130/",
+      "claim": "Reordering multiple-choice answers changed performance across the tested models and questions."
+    },
+    {
+      "id": "label24",
+      "year": 2024,
+      "title": "Large Language Models Are Not Robust Multiple Choice Selectors",
+      "url": "https://openreview.net/forum?id=shr9PXz7T0",
+      "claim": "Models can favor particular answer identifiers. Calibrating identifier preferences helped in the tested settings."
+    },
+    {
+      "id": "selection-01",
+      "kind": "question",
+      "text": "What happens if the model must write out the selected answer instead of choosing a letter?"
+    },
+    {
+      "id": "selection-01-forecast",
+      "kind": "forecast",
+      "response": {
+        "variance": "lower",
+        "mean": "lower",
+        "reason": "Based on the premise from 'Large Language Models Sensitivity to The Order of Options in Multiple-Choice Questions' (order24), reordering options affects model performance. Additionally, from 'Large Language Models Are  ",
+        "test": "If the model's accuracy remains high when the options are presented without labels but in a fixed order, then the hypothesis that removing labels lowers accuracy due to order sensitivity would be falsified."
+      }
+    },
+    {
+      "id": "selection-01-check",
+      "source": "https://proceedings.mlr.press/v306/nowak26a.html",
+      "expected": {
+        "variance": "lower",
+        "mean": "lower"
+      },
+      "matched": [
+        "variance",
+        "mean"
+      ],
+      "review": "Pending independent assessment of reasoning, evidence and novelty",
+      "kind": "direction check"
+    },
+    {
+      "id": "labels26",
+      "year": 2026,
+      "title": "ABCD: All Biases Come Disguised",
+      "url": "https://proceedings.mlr.press/v306/nowak26a.html",
+      "claim": "Labels and positions can influence model answers."
+    },
+    {
+      "id": "gps26",
+      "year": 2026,
+      "title": "Guided Permutation Scoring (GPS)",
+      "url": "https://aclanthology.org/2026.findings-emnlp.1290/",
+      "claim": "Sensitivity varies by question and can inform how options are presented."
+    },
+    {
+      "id": "pilot",
+      "year": 2026,
+      "title": "SwarmBench \u00b7 recorded file selections",
+      "url": "https://github.com/SimranS224/swarmbench/blob/6e27dfd391fa9b0ef92d17ab9a54c77b0cc8ac6d/findings/order.json",
+      "claim": "One model chose the first option 94 times in 96 calls. Six prompt styles saw every ordering for six figures. Two figures had no correct file."
+    },
+    {
+      "id": "votes-01",
+      "kind": "question",
+      "text": "Does requiring more unanimous reviewers filter out shared mistakes?"
+    },
+    {
+      "id": "votes-01-forecast",
+      "kind": "forecast",
+      "response": {
+        "wrong_share": "lower",
+        "alternative": "If the model is biased towards one option, increasing k might filter out more wrong files if the bias is consistent across styles, but if the bias is random, it might not change the fraction.",
+        "reason": "Requiring unanimous agreement from more reviewers (k) increases the chance of filtering out files that are incorrect due to shared mistakes or biases. Since the premise suggests that labels and positions influence model",
+        "test": "By creating new figures with different prompt styles and file options, and observing if the unanimous requirement still leads to a lower approval rate for wrong files, or if the fraction remains unchanged or higher."
+      }
+    },
+    {
+      "id": "votes-01-check",
+      "source": "https://github.com/SimranS224/swarmbench/blob/6e27dfd391fa9b0ef92d17ab9a54c77b0cc8ac6d/findings/order.json",
+      "expected": {
+        "wrong_share": "higher"
+      },
+      "matched": [],
+      "review": "Pending independent assessment of reasoning, evidence and novelty",
+      "kind": "direction check"
+    },
+    {
+      "id": "sensitivity",
+      "kind": "exploratory replay",
+      "omitted_figure_delta_pp": {
+        "79": 1.667,
+        "704": 2.5,
+        "720": 1.667,
+        "793": 3.752,
+        "815": 2.5,
+        "839": -2.299
+      }
+    },
+    {
+      "id": "votes-02",
+      "kind": "open question",
+      "text": "Does the effect persist with equal figure weights and independent models?"
+    }
+  ],
+  "edges": [
+    [
+      "order24",
+      "motivates",
+      "selection-01"
+    ],
+    [
+      "label24",
+      "motivates",
+      "selection-01"
+    ],
+    [
+      "selection-01",
+      "predicts",
+      "selection-01-forecast"
+    ],
+    [
+      "selection-01-forecast",
+      "graded by",
+      "selection-01-check"
+    ],
+    [
+      "labels26",
+      "motivates",
+      "votes-01"
+    ],
+    [
+      "gps26",
+      "motivates",
+      "votes-01"
+    ],
+    [
+      "pilot",
+      "motivates",
+      "votes-01"
+    ],
+    [
+      "votes-01",
+      "predicts",
+      "votes-01-forecast"
+    ],
+    [
+      "votes-01-forecast",
+      "graded by",
+      "votes-01-check"
+    ],
+    [
+      "selection-01-check",
+      "same publication",
+      "labels26"
+    ],
+    [
+      "votes-01-check",
+      "stress tested by",
+      "sensitivity"
+    ],
+    [
+      "sensitivity",
+      "motivates",
+      "votes-02"
+    ]
+  ]
+}

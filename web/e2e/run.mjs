@@ -101,7 +101,7 @@ const vacant = (port) =>
   });
 
 const MODES = new Map([
-  ["current", { build: "current", index: () => INDEX, spec: ["memory.spec.mts", "pages.spec.mts", "seo.spec.mts", "feeds.spec.mts", "pwa.spec.mts", "vitals.spec.mts", "status.spec.mts", "security.spec.mts", "theme.spec.mts", "verdict.spec.ts", "results.spec.ts", "profile.spec.ts", "cite.spec.mts", "instant.spec.mts", "a11y.spec.mts", "cdn.spec.mts", "crawl.spec.mts", "lean.spec.mts"], projects: ["desktop", "phone"] }],
+  ["current", { build: "current", index: () => INDEX, spec: ["research.spec.mts", "memory.spec.mts", "mix.spec.mts", "discovery.spec.mts", "pages.spec.mts", "seo.spec.mts", "feeds.spec.mts", "pwa.spec.mts", "vitals.spec.mts", "status.spec.mts", "security.spec.mts", "theme.spec.mts", "verdict.spec.ts", "results.spec.ts", "profile.spec.ts", "cite.spec.mts", "instant.spec.mts", "a11y.spec.mts", "cdn.spec.mts", "crawl.spec.mts", "lean.spec.mts"], projects: ["desktop", "phone"] }],
   // The other engines open what the browser runs: the pages and the app. What a crawler, a feed reader, the vitals
   // endpoint or the status record is served is the server's, the same whoever asks; the vitals spec's page report
   // expects CLS, which only Chromium measures.
@@ -157,6 +157,10 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
  * own env (the visual mode's stopped clock) reads no fetch cache an earlier build left and leaves none for a later one. */
 async function build(name, url, env) {
   const t = Date.now();
+  for (const script of ["build-submit","build-flow"]) {
+    const assets = await run("npm", ["run",script], {});
+    if (assets.code !== 0) throw new Error("Research assets failed to build");
+  }
   const fetched = join(WEB, ".next", "cache", "fetch-cache");
   if (env) rmSync(fetched, { recursive: true, force: true });
   const { code, log } = await run(NEXT, ["build"], { OAS_INDEX_URL: url, OAS_HOST_URLS: HOSTS, OAS_GITHUB_API: GITHUB, NEXT_TELEMETRY_DISABLED: "1", ...env }, true);
@@ -167,6 +171,7 @@ async function build(name, url, env) {
   }
   const dest = join(OUT, `build-${name}`);
   rmSync(dest, { recursive: true, force: true });
+  cpSync(join(WEB,"public"),join(dest,"public"),{recursive:true});
   cpSync(join(WEB, ".next"), join(dest, ".next"), { recursive: true, filter: (src) => src !== join(WEB, ".next", "cache") });
   console.log(`built ${name} (index at ${url}) in ${((Date.now() - t) / 1000).toFixed(1)}s`);
 }

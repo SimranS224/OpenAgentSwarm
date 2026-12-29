@@ -1,0 +1,123 @@
+[
+  {
+    "n": 2,
+    "part": 0,
+    "parts": 1,
+    "restriction": "quarter-turn",
+    "classes": 1,
+    "candidates": []
+  },
+  {
+    "n": 4,
+    "part": 0,
+    "parts": 1,
+    "restriction": "quarter-turn",
+    "classes": 1,
+    "candidates": []
+  },
+  {
+    "n": 6,
+    "part": 0,
+    "parts": 1,
+    "restriction": "quarter-turn",
+    "classes": 0,
+    "candidates": []
+  },
+  {
+    "n": 8,
+    "part": 0,
+    "parts": 1,
+    "restriction": "quarter-turn",
+    "classes": 2,
+    "candidates": []
+  },
+  {
+    "n": 10,
+    "part": 0,
+    "parts": 1,
+    "restriction": "quarter-turn",
+    "classes": 2,
+    "candidates": []
+  },
+  {
+    "n": 12,
+    "part": 0,
+    "parts": 1,
+    "restriction": "quarter-turn",
+    "classes": 0,
+    "candidates": []
+  },
+  {
+    "n": 14,
+    "part": 0,
+    "parts": 1,
+    "restriction": "quarter-turn",
+    "classes": 0,
+    "candidates": []
+  },
+  {
+    "n": 16,
+    "part": 0,
+    "parts": 1,
+    "restriction": "quarter-turn",
+    "classes": 0,
+    "candidates": []
+  },
+  {
+    "n": 18,
+    "part": 0,
+    "parts": 1,
+    "restriction": "quarter-turn",
+    "classes": 0,
+    "candidates": []
+  },
+  {
+    "n": 20,
+    "part": 0,
+    "parts": 1,
+    "restriction": "quarter-turn",
+    "classes": 0,
+    "candidates": []
+  },
+  {
+    "n": 22,
+    "part": 0,
+    "parts": 1,
+    "restriction": "quarter-turn",
+    "classes": 0,
+    "candidates": []
+  },
+  {
+    "n": 24,
+    "part": 0,
+    "parts": 1,
+    "restriction": "quarter-turn",
+    "classes": 0,
+    "candidates": []
+  },
+  {
+    "n": 26,
+    "parts": 16,
+    "restriction": "quarter-turn",
+    "classes": 0,
+    "candidates": [],
+    "classesByPart": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  }
+]

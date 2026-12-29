@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "id": "archive-record-reference",
+  "task_id": "shark-metadata",
+  "description": "Check a candidate crosswalk row for literal agreement with a supplied archive record.",
+  "kind": "deterministic",
+  "implementation": {
+    "path": "scripts/research/reference_verifier.py",
+    "sha256": "10d68b56163d8b52b26234d3409aa9eca6118eb7142da07fb63f594e39889946",
+    "command": "python3 scripts/research/reference_verifier.py data/research/verifiers/record-check.json verdicts.json",
+    "license": "Apache-2.0",
+    "environment": "Python 3.9 or newer; standard library only. Record the exact Python version in run results."
+  },
+  "input_description": "An object containing reference and candidate rows. Tissue annotations are literal strings; an empty list means the archive omitted them.",
+  "scope": "Literal record agreement only. Does not establish source authenticity, biological tissue identity, receptor activity or scientific novelty. Controls are public development examples, not a held-out test.",
+  "limits": {
+    "timeout_seconds": 5,
+    "memory_mb": 64,
+    "network": "none"
+  },
+  "fixtures": [
+    {
+      "id": "zebra-exact",
+      "group": "zebra",
+      "input": {
+        "reference": {
+          "run_accession": "SRR19140257",
+          "sample_accession": "SAMN28157510",
+          "scientific_name": "Stegostoma tigrinum",
+          "tissue_annotations": [
+            "Olfactory epithelium"
+          ]
+        },
+        "candidate": {
+          "run_accession": "SRR19140257",
+          "sample_accession": "SAMN28157510",
+          "scientific_name": "Stegostoma tigrinum",
+          "tissue_annotations": [
+            "Olfactory epithelium"
+          ]
+        }
+      },
+      "expected": "accept",
+      "reason": "All literal fields agree."
+    },
+    {
+      "id": "zebra-wrong-tissue",
+      "group": "zebra",
+      "input": {
+        "reference": {
+          "run_accession": "SRR19140257",
+          "sample_accession": "SAMN28157510",
+          "scientific_name": "Stegostoma tigrinum",
+          "tissue_annotations": [
+            "Olfactory epithelium"
+          ]
+        },
+        "candidate": {
+          "run_accession": "SRR19140257",
+          "sample_accession": "SAMN28157510",
+          "scientific_name": "Stegostoma tigrinum",
+          "tissue_annotations": [
+            "Muscle"
+          ]
+        }
+      },
+      "expected": "reject",
+      "reason": "The candidate changes the archive tissue annotation."
+    },
+    {
+      "id": "catshark-missing-preserved",
+      "group": "catshark",
+      "input": {
+        "reference": {
+          "run_accession": "ERR6338425",
+          "sample_accession": "SAMEA5787410",
+          "scientific_name": "Scyliorhinus canicula",
+          "tissue_annotations": []
+        },
+        "candidate": {
+          "run_accession": "ERR6338425",
+          "sample_accession": "SAMEA5787410",
+          "scientific_name": "Scyliorhinus canicula",
+          "tissue_annotations": []
+        }
+      },
+      "expected": "accept",
+      "reason": "The omitted tissue annotation remains omitted."
+    },
+    {
+      "id": "catshark-tissue-invented",
+      "group": "catshark",
+      "input": {
+        "reference": {
+          "run_accession": "ERR6338425",
+          "sample_accession": "SAMEA5787410",
+          "scientific_name": "Scyliorhinus canicula",
+          "tissue_annotations": []
+        },
+        "candidate": {
+          "run_accession": "ERR6338425",
+          "sample_accession": "SAMEA5787410",
+          "scientific_name": "Scyliorhinus canicula",
+          "tissue_annotations": [
+            "Olfactory epithelium"
+          ]
+        }
+      },
+      "expected": "reject",
+      "reason": "The candidate invents an annotation absent from the archive."
+    },
+    {
+      "id": "no-reference",
+      "group": "missing-source",
+      "input": {
+        "reference": null,
+        "candidate": {
+          "run_accession": "SRR19140257",
+          "sample_accession": "SAMN28157510",
+          "scientific_name": "Stegostoma tigrinum",
+          "tissue_annotations": [
+            "Olfactory epithelium"
+          ]
+        }
+      },
+      "expected": "abstain",
+      "reason": "A candidate cannot be checked without a reference record."
+    }
+  ]
+}

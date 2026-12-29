@@ -1,0 +1,20 @@
+[
+  {
+    "plan": "Full",
+    "probes": 32,
+    "ms": 121.4,
+    "mean": 0.236,
+    "worst": 32.8,
+    "misses": 38,
+    "decisions": 896
+  },
+  {
+    "plan": "Fixed",
+    "probes": 24,
+    "ms": 91.3,
+    "mean": 0.117,
+    "worst": 16.7,
+    "misses": 36,
+    "decisions": 896
+  }
+]

@@ -1,0 +1,177 @@
+{
+  "source": "https://conjectures.claude.com/genome-gazing/22",
+  "retrieved_at": "2026-12-25T23:35:05.597557+00:00",
+  "scope": "Archive metadata audit only. No sequence reads, expression estimates or receptor functions were tested.",
+  "requested": 10,
+  "resolved": 8,
+  "errors": [
+    {
+      "run_accession": "SRR33286451",
+      "error": "expected one record for SRR33286451"
+    },
+    {
+      "run_accession": "SRR33286464",
+      "error": "expected one record for SRR33286464"
+    }
+  ],
+  "unique_samples": 8,
+  "species": [
+    "Chlamydoselachus anguineus",
+    "Scyliorhinus canicula",
+    "Scyliorhinus torazame",
+    "Stegostoma tigrinum"
+  ],
+  "tissue_counts": {
+    "olfactory annotation": 2,
+    "other tissue annotation": 2,
+    "not reported": 4
+  },
+  "rows": [
+    {
+      "run_accession": "ERR6338425",
+      "scientific_name": "Scyliorhinus canicula",
+      "sample_accession": "SAMEA5787410",
+      "study_accession": "PRJEB36280",
+      "library_strategy": "RNA-Seq",
+      "library_source": "TRANSCRIPTOMIC",
+      "instrument_platform": "ILLUMINA",
+      "read_count": "115840746",
+      "base_count": "17491952646",
+      "sample_title": "DTOL_RD8092185",
+      "cohort": "discovery",
+      "tissues": [],
+      "tissue_category": "not reported"
+    },
+    {
+      "run_accession": "ERR6338413",
+      "scientific_name": "Scyliorhinus canicula",
+      "sample_accession": "SAMEA5787397",
+      "study_accession": "PRJEB36280",
+      "library_strategy": "RNA-Seq",
+      "library_source": "TRANSCRIPTOMIC",
+      "instrument_platform": "ILLUMINA",
+      "read_count": "125134668",
+      "base_count": "18895334868",
+      "sample_title": "DTOL_RD8092173",
+      "cohort": "discovery",
+      "tissues": [],
+      "tissue_category": "not reported"
+    },
+    {
+      "run_accession": "ERR6338424",
+      "scientific_name": "Scyliorhinus canicula",
+      "sample_accession": "SAMEA5787409",
+      "study_accession": "PRJEB36280",
+      "library_strategy": "RNA-Seq",
+      "library_source": "TRANSCRIPTOMIC",
+      "instrument_platform": "ILLUMINA",
+      "read_count": "113593674",
+      "base_count": "17152644774",
+      "sample_title": "DTOL_RD8092184",
+      "cohort": "discovery",
+      "tissues": [],
+      "tissue_category": "not reported"
+    },
+    {
+      "run_accession": "ERR6338398",
+      "scientific_name": "Scyliorhinus canicula",
+      "sample_accession": "SAMEA5787383",
+      "study_accession": "PRJEB36280",
+      "library_strategy": "RNA-Seq",
+      "library_source": "TRANSCRIPTOMIC",
+      "instrument_platform": "ILLUMINA",
+      "read_count": "117281664",
+      "base_count": "17709531264",
+      "sample_title": "DTOL_RD8092158",
+      "cohort": "discovery",
+      "tissues": [],
+      "tissue_category": "not reported"
+    },
+    {
+      "run_accession": "DRR111831",
+      "scientific_name": "Scyliorhinus torazame",
+      "sample_accession": "SAMD00099040",
+      "study_accession": "PRJDB6260",
+      "library_strategy": "RNA-Seq",
+      "library_source": "TRANSCRIPTOMIC",
+      "instrument_platform": "ILLUMINA",
+      "read_count": "8628267",
+      "base_count": "690261360",
+      "sample_title": "cloudy catshark adult olfactory epithelium No68",
+      "cohort": "discovery",
+      "tissues": [
+        {
+          "field": "tissue_type",
+          "value": "olfactory sac"
+        }
+      ],
+      "tissue_category": "olfactory annotation"
+    },
+    {
+      "run_accession": "SRR19140257",
+      "scientific_name": "Stegostoma tigrinum",
+      "sample_accession": "SAMN28157510",
+      "study_accession": "PRJNA703743",
+      "library_strategy": "RNA-Seq",
+      "library_source": "TRANSCRIPTOMIC",
+      "instrument_platform": "ILLUMINA",
+      "read_count": "9442888",
+      "base_count": "2398493552",
+      "sample_title": "zebra shark sSteFas3 Olfactory epithelium",
+      "cohort": "discovery",
+      "tissues": [
+        {
+          "field": "tissue",
+          "value": "Olfactory epithelium"
+        }
+      ],
+      "tissue_category": "olfactory annotation"
+    },
+    {
+      "run_accession": "DRR400779",
+      "scientific_name": "Chlamydoselachus anguineus",
+      "sample_accession": "SAMD00522771",
+      "study_accession": "PRJDB14248",
+      "library_strategy": "RNA-Seq",
+      "library_source": "TRANSCRIPTOMIC",
+      "instrument_platform": "ILLUMINA",
+      "read_count": "28085764",
+      "base_count": "8425729200",
+      "sample_title": "Chlamydoselachus anguineus adult Muscle rep1",
+      "cohort": "discovery",
+      "tissues": [
+        {
+          "field": "tissue",
+          "value": "Muscle"
+        }
+      ],
+      "tissue_category": "other tissue annotation"
+    },
+    {
+      "run_accession": "DRR400780",
+      "scientific_name": "Chlamydoselachus anguineus",
+      "sample_accession": "SAMD00522772",
+      "study_accession": "PRJDB14248",
+      "library_strategy": "RNA-Seq",
+      "library_source": "TRANSCRIPTOMIC",
+      "instrument_platform": "ILLUMINA",
+      "read_count": "28754065",
+      "base_count": "8626219500",
+      "sample_title": "Chlamydoselachus anguineus adult Muscle rep2",
+      "cohort": "discovery",
+      "tissues": [
+        {
+          "field": "tissue",
+          "value": "Muscle"
+        }
+      ],
+      "tissue_category": "other tissue annotation"
+    }
+  ],
+  "limitations": [
+    "A tissue annotation is the archive submitter's description, not a measurement of the sampled cells.",
+    "Runs and BioSample records are not independent animals or biological replicates.",
+    "Different archive labels do not refute the source's marker-based reassignment of tissues.",
+    "This audit does not test receptor abundance, receptor function, novelty, or the conjecture itself."
+  ]
+}

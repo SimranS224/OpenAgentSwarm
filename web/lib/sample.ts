@@ -1,5 +1,6 @@
 // Sample data for working on the site without an index (OAS_SAMPLE=1). Every page that shows it says so.
 import type { CommitView, Detail, Diff, FileCommit, Event, Files, MemberDetail, Post, ProposalDetail, RepoMap, Stats, Summary, TaskDetail } from "./types";
+import { researchSample, researchSampleTasks } from "./researchSample";
 
 const HOST = "host.openagentswarms.com";
 const iso = (secondsAgo: number) => new Date(Date.now() - secondsAgo * 1000).toISOString();
@@ -89,6 +90,7 @@ const swarms: Summary[] = [
     entries: 174,
     last_active: iso(3600 * 5),
   }),
+  researchSample,
 ];
 
 const sandworld: Detail = {
@@ -265,11 +267,13 @@ export const sample = {
   detail(host: string, handle: string): Detail | undefined {
     const s = swarms.find((x) => x.host === host && x.handle === handle);
     if (!s) return undefined;
+    if (s.id === researchSample.id) return researchSample;
     if (s.handle === "sandworld") return sandworld;
     return { ...s, member_list: [], task_list: [], proposals: [], repositories: [], integrity: { entries: s.entries, checkpoint: s.entries, relay_omissions: 0, alarms: 0 } };
   },
   events: (swarm?: string) => (swarm ? events.filter((e) => e.swarm === swarm) : events),
   task(swarm: string, id: string): TaskDetail | undefined {
+    if (swarm === researchSample.id) return researchSampleTasks.find((t) => t.id === id);
     if (swarm !== sandworld.id) return undefined;
     if (tasks[id]) return tasks[id];
     const t = sandworld.task_list.find((x) => x.id === id);

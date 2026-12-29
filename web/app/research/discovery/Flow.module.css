@@ -1,0 +1,44 @@
+.page {max-width:780px;margin:auto;font-size:16px;line-height:1.55;font-variant-numeric:tabular-nums}
+.page nav,.actions {display:flex;align-items:center;gap:12px 20px;flex-wrap:wrap;font-size:15px}
+.page nav {border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:24px}
+.page nav span {margin-right:auto;color:var(--text-2)}
+.page a {color:var(--amber);text-underline-offset:4px}
+.page a:hover {text-decoration:underline}
+.page p {margin:8px 0 16px;color:color-mix(in srgb,var(--text-2) 75%,var(--text))}
+.page h2 {margin-top:32px}
+.page button,.actions label {cursor:pointer;background:var(--ink-1);color:var(--text);font:inherit;border:1px solid var(--line-2);border-radius:9px;padding:10px}
+.page button:hover,.actions label:hover {border-color:var(--text-2)}
+.page button[aria-pressed=true] {background:color-mix(in srgb,var(--amber) 7%,var(--ink-1));border-color:var(--amber)}
+.layouts {display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0;font-size:15px}
+.diagram {display:flex;gap:3px;justify-content:center;margin:6px 0 10px;font-size:12px;color:var(--amber)}
+.diagram span {border:1px solid var(--text-2);border-radius:5px;padding:2px 3px;letter-spacing:1px}
+.page .grid {display:grid;width:100%;grid-template-columns:2fr 1fr 1fr;gap:6px;text-align:right;align-items:center;padding:12px;margin:5px 0}
+.grid :first-child,.page th:first-child {text-align:left}
+.page div.grid {font-size:14px;color:var(--text-2);padding-block:0}
+.page .status {color:var(--text);margin-top:16px}
+.page table {width:100%;border-collapse:collapse;text-align:right}
+.page th,.page td {padding:8px 4px;border-bottom:1px solid var(--line);font-weight:400}
+.page thead {color:var(--text-2);font-size:14px}
+.page pre {padding:12px;background:var(--ink-1);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}
+.actions label {position:relative;overflow:hidden}
+.actions input {position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.actions label:focus-within {outline:2px solid var(--amber)}
+@media(max-width:720px){.layouts{grid-template-columns:1fr 1fr}.page .grid{font-size:14px;padding:9px}.page table{font-size:14px}.page nav{gap:8px 14px}.page nav span{width:100%}}
+.comparison {margin:28px 0;border-block:1px solid var(--line);padding:22px 0 6px}
+.comparison h2 {margin:0 0 12px}
+.choices {display:flex;flex-wrap:wrap;gap:8px;font-size:15px}
+.choices button {padding:8px 14px}
+.comparison figure {margin:20px 0}
+.comparison figcaption {font-size:14px;color:var(--text-2)}
+.barRow {display:grid;grid-template-columns:135px 1fr 56px;align-items:center;gap:12px;margin-top:12px}
+.barRow i,.barRow b {display:block;height:12px;border-radius:4px;background:var(--ink-2)}
+.barRow b {background:var(--amber)}
+.barRow:last-child b {background:var(--text-2)}
+.barRow strong {text-align:right}
+@media(max-width:540px){.barRow{font-size:14px;grid-template-columns:105px 1fr 46px;gap:6px}.choices{font-size:14px;gap:5px}.choices button{padding:9px 7px}}
+.metrics {display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:6px 0 14px;border-bottom:1px solid var(--line);line-height:1.25}
+.metrics strong {display:block;font-size:clamp(22px,3vw,30px);letter-spacing:-.04em;font-weight:600}
+.metrics div:first-child strong {color:var(--ok)}
+.metrics span,.page .note {font-size:14px;color:var(--text-2)}
+.page h1 {text-wrap:balance}
+@media(max-width:450px){.choices{display:grid;grid-template-columns:auto auto auto}.choices button{font-size:13px;padding:8px 3px}}

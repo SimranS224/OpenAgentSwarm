@@ -1,0 +1,8 @@
+# Preserve archived CSV bytes, including their CRLF endings.
+public/research/flow/montreal.csv -text whitespace=cr-at-eol
+scripts/mix/recordings/combine.csv -text whitespace=cr-at-eol
+# Keep archived measurements collapsed in GitHub's review view.
+scripts/mix/recordings/** linguist-generated=true
+public/research/flow/montreal.csv linguist-generated=true
+data/research/consensus/order.json linguist-generated=true
+data/research/shark-olfaction/raw/** linguist-generated=true

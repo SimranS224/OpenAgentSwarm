@@ -14,3 +14,8 @@ lighthouse-results/
 # The visual spec's baselines: CI keeps Linux's as main's artifact (web/README.md), and another platform's are for local
 # runs only.
 e2e/visual/
+
+/public/research/swarm-submit.mjs
+/public/research/research-kit.zip
+/public/research/flow/verify.mjs
+/scripts/forecast/er-hourly.csv

@@ -1,0 +1,6 @@
+{
+  "variance": "lower",
+  "mean": "lower",
+  "reason": "Based on the premise from 'Large Language Models Sensitivity to The Order of Options in Multiple-Choice Questions' (order24), reordering options affects model performance. Additionally, from 'Large Language Models Are  ",
+  "test": "If the model's accuracy remains high when the options are presented without labels but in a fixed order, then the hypothesis that removing labels lowers accuracy due to order sensitivity would be falsified."
+}

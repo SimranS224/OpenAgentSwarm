@@ -1,0 +1,35 @@
+{
+  "id": "votes-01",
+  "track": "Discovery",
+  "question": "Does requiring more unanimous reviewers filter out shared mistakes?",
+  "premises": [
+    {
+      "id": "labels26",
+      "year": 2026,
+      "title": "ABCD: All Biases Come Disguised",
+      "url": "https://proceedings.mlr.press/v306/nowak26a.html",
+      "claim": "Labels and positions can influence model answers."
+    },
+    {
+      "id": "gps26",
+      "year": 2026,
+      "title": "Guided Permutation Scoring (GPS)",
+      "url": "https://aclanthology.org/2026.findings-emnlp.1290/",
+      "claim": "Sensitivity varies by question and can inform how options are presented."
+    },
+    {
+      "id": "pilot",
+      "year": 2026,
+      "title": "SwarmBench · recorded file selections",
+      "url": "https://github.com/SimranS224/swarmbench/blob/6e27dfd391fa9b0ef92d17ab9a54c77b0cc8ac6d/findings/order.json",
+      "claim": "One model chose the first option 94 times in 96 calls. Six prompt styles saw every ordering for six figures. Two figures had no correct file."
+    }
+  ],
+  "task": "For a fixed menu shared by k prompt styles, approve a file only when every vote agrees. Predict whether increasing k from two to six lowers, preserves or raises the fraction of wrong files among approvals. Explain using the premise IDs. Give a competing explanation and a test on new figures. This is exploratory. The pilot reuses one model and differently sized menus.",
+  "response": {
+    "wrong_share": "lower | unchanged | higher",
+    "reason": "mechanism with premise IDs",
+    "alternative": "rival hypothesis",
+    "test": "falsification test"
+  }
+}

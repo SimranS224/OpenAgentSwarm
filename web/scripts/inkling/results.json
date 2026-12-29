@@ -1,0 +1,343 @@
+{
+  "layers": {
+    "0": {
+      "fit_scale": 7.555618305568785,
+      "mismatches": {
+        "1": 2549296,
+        "4": 2104421,
+        "8": 0,
+        "16": 3071642
+      },
+      "relative_to_base": {
+        "cosine": 0.925846,
+        "norm_ratio": 1.020097,
+        "projection": 0.944452,
+        "changed_fraction": 0.360177
+      },
+      "steps": {
+        "0.1": {
+          "cosine": 0.047984,
+          "norm_ratio": 19.912733,
+          "projection": 0.955502,
+          "changed_fraction": 0.003544
+        },
+        "1": {
+          "cosine": 0.152253,
+          "norm_ratio": 6.182048,
+          "projection": 0.941235,
+          "changed_fraction": 0.025012
+        },
+        "5": {
+          "cosine": 0.338391,
+          "norm_ratio": 2.758322,
+          "projection": 0.933392,
+          "changed_fraction": 0.087613
+        },
+        "15": {
+          "cosine": 0.56602,
+          "norm_ratio": 1.648262,
+          "projection": 0.932949,
+          "changed_fraction": 0.18705
+        },
+        "30": {
+          "cosine": 0.740612,
+          "norm_ratio": 1.265,
+          "projection": 0.936874,
+          "changed_fraction": 0.280826
+        },
+        "45": {
+          "cosine": 0.830949,
+          "norm_ratio": 1.133683,
+          "projection": 0.942032,
+          "changed_fraction": 0.342502
+        },
+        "90": {
+          "cosine": 0.924651,
+          "norm_ratio": 1.01919,
+          "projection": 0.942396,
+          "changed_fraction": 0.431463
+        }
+      }
+    },
+    "11": {
+      "fit_scale": 7.999614003524743,
+      "mismatches": {
+        "1": 5795169,
+        "4": 5244345,
+        "8": 0,
+        "16": 5898528
+      },
+      "relative_to_base": {
+        "cosine": 0.999205,
+        "norm_ratio": 1.000748,
+        "projection": 0.999952,
+        "changed_fraction": 0.818771
+      },
+      "steps": {
+        "0.1": {
+          "cosine": 0.175799,
+          "norm_ratio": 5.69372,
+          "projection": 1.000948,
+          "changed_fraction": 0.027351
+        },
+        "1": {
+          "cosine": 0.536291,
+          "norm_ratio": 1.865876,
+          "projection": 1.000652,
+          "changed_fraction": 0.156309
+        },
+        "5": {
+          "cosine": 0.887956,
+          "norm_ratio": 1.126088,
+          "projection": 0.999917,
+          "changed_fraction": 0.403362
+        },
+        "15": {
+          "cosine": 0.980093,
+          "norm_ratio": 1.020183,
+          "projection": 0.999875,
+          "changed_fraction": 0.62129
+        },
+        "30": {
+          "cosine": 0.994379,
+          "norm_ratio": 1.00555,
+          "projection": 0.999898,
+          "changed_fraction": 0.738106
+        },
+        "45": {
+          "cosine": 0.997357,
+          "norm_ratio": 1.002599,
+          "projection": 0.999949,
+          "changed_fraction": 0.789655
+        },
+        "90": {
+          "cosine": 0.999201,
+          "norm_ratio": 1.000724,
+          "projection": 0.999924,
+          "changed_fraction": 0.862903
+        }
+      }
+    },
+    "12": {
+      "fit_scale": 7.986273597994002,
+      "mismatches": {
+        "1": 4528570,
+        "4": 3875440,
+        "8": 0,
+        "16": 4796586
+      },
+      "relative_to_base": {
+        "cosine": 0.992656,
+        "norm_ratio": 1.00567,
+        "projection": 0.998284,
+        "changed_fraction": 0.639819
+      },
+      "steps": {
+        "0.1": {
+          "cosine": 0.094031,
+          "norm_ratio": 10.372957,
+          "projection": 0.975385,
+          "changed_fraction": 0.011187
+        },
+        "1": {
+          "cosine": 0.300135,
+          "norm_ratio": 3.322497,
+          "projection": 0.997197,
+          "changed_fraction": 0.072033
+        },
+        "5": {
+          "cosine": 0.62969,
+          "norm_ratio": 1.577752,
+          "projection": 0.993494,
+          "changed_fraction": 0.221882
+        },
+        "15": {
+          "cosine": 0.873977,
+          "norm_ratio": 1.141044,
+          "projection": 0.997247,
+          "changed_fraction": 0.408616
+        },
+        "30": {
+          "cosine": 0.955214,
+          "norm_ratio": 1.045413,
+          "projection": 0.998593,
+          "changed_fraction": 0.540761
+        },
+        "45": {
+          "cosine": 0.977142,
+          "norm_ratio": 1.02154,
+          "projection": 0.998189,
+          "changed_fraction": 0.613711
+        },
+        "90": {
+          "cosine": 0.992585,
+          "norm_ratio": 1.005641,
+          "projection": 0.998184,
+          "changed_fraction": 0.708885
+        }
+      }
+    },
+    "16": {
+      "fit_scale": 7.9879439296117445,
+      "mismatches": {
+        "1": 4557968,
+        "4": 3918894,
+        "8": 0,
+        "16": 4818945
+      },
+      "relative_to_base": {
+        "cosine": 0.99375,
+        "norm_ratio": 1.004773,
+        "projection": 0.998493,
+        "changed_fraction": 0.643973
+      },
+      "steps": {
+        "0.1": {
+          "cosine": 0.102411,
+          "norm_ratio": 9.762685,
+          "projection": 0.999807,
+          "changed_fraction": 0.011935
+        },
+        "1": {
+          "cosine": 0.318311,
+          "norm_ratio": 3.114359,
+          "projection": 0.991336,
+          "changed_fraction": 0.075698
+        },
+        "5": {
+          "cosine": 0.658259,
+          "norm_ratio": 1.51192,
+          "projection": 0.995235,
+          "changed_fraction": 0.230053
+        },
+        "15": {
+          "cosine": 0.890142,
+          "norm_ratio": 1.119585,
+          "projection": 0.99659,
+          "changed_fraction": 0.415975
+        },
+        "30": {
+          "cosine": 0.961429,
+          "norm_ratio": 1.037543,
+          "projection": 0.997523,
+          "changed_fraction": 0.546851
+        },
+        "45": {
+          "cosine": 0.980524,
+          "norm_ratio": 1.017557,
+          "projection": 0.997739,
+          "changed_fraction": 0.618423
+        },
+        "90": {
+          "cosine": 0.993729,
+          "norm_ratio": 1.004607,
+          "projection": 0.998307,
+          "changed_fraction": 0.708377
+        }
+      }
+    },
+    "17": {
+      "fit_scale": 7.99468143831171,
+      "mismatches": {
+        "1": 5081390,
+        "4": 4438773,
+        "8": 0,
+        "16": 5275673
+      },
+      "relative_to_base": {
+        "cosine": 0.996049,
+        "norm_ratio": 1.0033,
+        "projection": 0.999335,
+        "changed_fraction": 0.717925
+      },
+      "steps": {
+        "0.1": {
+          "cosine": 0.110233,
+          "norm_ratio": 9.044624,
+          "projection": 0.997014,
+          "changed_fraction": 0.016443
+        },
+        "1": {
+          "cosine": 0.345538,
+          "norm_ratio": 2.89244,
+          "projection": 0.999449,
+          "changed_fraction": 0.101697
+        },
+        "5": {
+          "cosine": 0.703377,
+          "norm_ratio": 1.415152,
+          "projection": 0.995385,
+          "changed_fraction": 0.294764
+        },
+        "15": {
+          "cosine": 0.918201,
+          "norm_ratio": 1.087662,
+          "projection": 0.998693,
+          "changed_fraction": 0.504899
+        },
+        "30": {
+          "cosine": 0.973666,
+          "norm_ratio": 1.026569,
+          "projection": 0.999535,
+          "changed_fraction": 0.639459
+        },
+        "45": {
+          "cosine": 0.987215,
+          "norm_ratio": 1.012034,
+          "projection": 0.999095,
+          "changed_fraction": 0.704907
+        },
+        "90": {
+          "cosine": 0.996002,
+          "norm_ratio": 1.003236,
+          "projection": 0.999225,
+          "changed_fraction": 0.781234
+        }
+      }
+    }
+  },
+  "pooled_steps": {
+    "0.1": {
+      "cosine": 0.14104,
+      "norm_ratio": 7.079337,
+      "projection": 0.998471,
+      "changed_fraction": 0.014092
+    },
+    "1": {
+      "cosine": 0.436759,
+      "norm_ratio": 2.288072,
+      "projection": 0.999336,
+      "changed_fraction": 0.08615
+    },
+    "5": {
+      "cosine": 0.802408,
+      "norm_ratio": 1.244115,
+      "projection": 0.998288,
+      "changed_fraction": 0.247535
+    },
+    "15": {
+      "cosine": 0.952813,
+      "norm_ratio": 1.048526,
+      "projection": 0.999049,
+      "changed_fraction": 0.427566
+    },
+    "30": {
+      "cosine": 0.984986,
+      "norm_ratio": 1.014586,
+      "projection": 0.999353,
+      "changed_fraction": 0.549201
+    },
+    "45": {
+      "cosine": 0.992608,
+      "norm_ratio": 1.006782,
+      "projection": 0.999339,
+      "changed_fraction": 0.613839
+    },
+    "90": {
+      "cosine": 0.997636,
+      "norm_ratio": 1.001751,
+      "projection": 0.999383,
+      "changed_fraction": 0.698572
+    }
+  }
+}

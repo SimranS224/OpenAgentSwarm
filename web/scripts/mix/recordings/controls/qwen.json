@@ -1,0 +1,293 @@
+{
+ "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+ "votes": [
+  {
+   "case": "0A",
+   "arm": "echo",
+   "letter": "A",
+   "tokens": 19
+  },
+  {
+   "case": "0A",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "0A",
+   "arm": "large",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "0B",
+   "arm": "echo",
+   "letter": "B",
+   "tokens": 19
+  },
+  {
+   "case": "0B",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "0B",
+   "arm": "large",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "1A",
+   "arm": "echo",
+   "letter": "A",
+   "tokens": 19
+  },
+  {
+   "case": "1A",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "1A",
+   "arm": "large",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "1B",
+   "arm": "echo",
+   "letter": "B",
+   "tokens": 19
+  },
+  {
+   "case": "1B",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "1B",
+   "arm": "large",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "2A",
+   "arm": "echo",
+   "letter": "B",
+   "tokens": 19
+  },
+  {
+   "case": "2A",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "2A",
+   "arm": "large",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "2B",
+   "arm": "echo",
+   "letter": "B",
+   "tokens": 19
+  },
+  {
+   "case": "2B",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "2B",
+   "arm": "large",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "3A",
+   "arm": "echo",
+   "letter": "A",
+   "tokens": 19
+  },
+  {
+   "case": "3A",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "3A",
+   "arm": "large",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "3B",
+   "arm": "echo",
+   "letter": "B",
+   "tokens": 19
+  },
+  {
+   "case": "3B",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "3B",
+   "arm": "large",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "4A",
+   "arm": "echo",
+   "letter": "A",
+   "tokens": 19
+  },
+  {
+   "case": "4A",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "4A",
+   "arm": "large",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "4B",
+   "arm": "echo",
+   "letter": "B",
+   "tokens": 19
+  },
+  {
+   "case": "4B",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "4B",
+   "arm": "large",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "5A",
+   "arm": "echo",
+   "letter": "A",
+   "tokens": 19
+  },
+  {
+   "case": "5A",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "5A",
+   "arm": "large",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "5B",
+   "arm": "echo",
+   "letter": "B",
+   "tokens": 19
+  },
+  {
+   "case": "5B",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "5B",
+   "arm": "large",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "6A",
+   "arm": "echo",
+   "letter": "A",
+   "tokens": 19
+  },
+  {
+   "case": "6A",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "6A",
+   "arm": "large",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "6B",
+   "arm": "echo",
+   "letter": "B",
+   "tokens": 19
+  },
+  {
+   "case": "6B",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "6B",
+   "arm": "large",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "7A",
+   "arm": "echo",
+   "letter": "A",
+   "tokens": 19
+  },
+  {
+   "case": "7A",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "7A",
+   "arm": "large",
+   "letter": "A",
+   "tokens": 31
+  },
+  {
+   "case": "7B",
+   "arm": "echo",
+   "letter": "B",
+   "tokens": 19
+  },
+  {
+   "case": "7B",
+   "arm": "small",
+   "letter": "B",
+   "tokens": 31
+  },
+  {
+   "case": "7B",
+   "arm": "large",
+   "letter": "B",
+   "tokens": 31
+  }
+ ]
+}

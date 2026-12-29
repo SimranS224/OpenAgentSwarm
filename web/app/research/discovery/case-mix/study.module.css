@@ -1,0 +1,33 @@
+.page {max-width:740px;margin:auto;font-size:16px;line-height:1.55;font-variant-numeric:tabular-nums}
+.page a {color:var(--amber)}
+.page a:hover {text-decoration:underline}
+.page header {display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:14px;border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:28px;color:var(--text-2)}
+.page h1 {text-wrap:balance;letter-spacing:-.04em;font-size:clamp(30px,4vw,44px)}
+.page h2 {margin:36px 0 8px}
+.page p {margin:12px 0 16px;color:var(--text-2)}
+.page .intro {font-size:18px}
+.page strong {color:var(--text);font-weight:600}
+.demo {margin:26px 0 18px;background:var(--ink-1);border:1px solid var(--line-2);border-radius:16px;padding:clamp(16px,4vw,28px)}
+.tools {display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
+.demo button {font:550 15px var(--font-body);cursor:pointer;color:var(--amber);border:1px solid var(--line-2);background:var(--ink-0);padding:10px 14px;border-radius:10px}
+.demo button:hover {border-color:currentColor}
+.demo button:focus-visible {outline:2px solid var(--amber);outline-offset:3px}
+.demo p {font-size:15px;margin:8px 0 20px}
+.site {display:grid;grid-template-columns:94px 1fr 60px;gap:12px;align-items:center;margin:16px 0}
+.site b {display:inline-block;background:var(--ink-3);border:1px solid var(--line-2);border-radius:6px;width:28px;text-align:center;margin-right:5px}
+.site strong {text-align:right}
+.track {height:18px;border-radius:4px;background:var(--ink-3);overflow:hidden}
+.track span {display:block;height:100%;background:var(--ok);border-radius:4px}
+.site+.site .track span {background:var(--amber)}
+.verdict {display:grid;grid-template-columns:1fr 1fr;border-block:1px solid var(--line);padding:18px 0;margin-top:24px;color:var(--text-2);font-size:14px;gap:12px}
+.verdict strong {display:block;font-size:clamp(18px,3vw,24px);letter-spacing:-.02em}
+.demo .mode {padding:0;background:none;border:none;border-radius:0;margin-top:16px}
+.demo p:last-child {margin-bottom:0}
+.page table {width:100%;border-collapse:collapse;text-align:right;font-size:15px}
+.page td,.page th {padding:12px 0;border-bottom:1px solid var(--line)}
+.page th {font-weight:500;color:var(--text-2)}
+.page :is(th,td):first-child {text-align:left}
+.page tbody tr:last-child {color:var(--amber);font-weight:600}
+.links {display:flex;gap:10px 24px;flex-wrap:wrap;margin-top:18px}
+@media(max-width:500px){.site{grid-template-columns:86px 1fr 54px;gap:6px}.page table{font-size:13px}.page th{max-width:80px}.demo p{font-size:14px}}
+.page caption {text-align:left;color:var(--text-2);font-size:14px;margin-top:10px}

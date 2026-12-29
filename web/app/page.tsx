@@ -6,6 +6,7 @@ import { Term } from "@/components/glossary/Term";
 import { LatestResult } from "@/components/home/LatestResult";
 import { Paths } from "@/components/home/Paths";
 import { Shown } from "@/components/honest/Shown";
+import { ForecastFeature } from "@/components/research/ForecastFeature";
 import { GalaxyHero } from "@/components/galaxy/GalaxyHero";
 import { IntentLink } from "@/components/IntentLink";
 import { FeedAbout, FeedNewcomers, FeedNoneEstablished } from "@/components/FeedAcross";
@@ -75,10 +76,7 @@ export default async function Home() {
           <Paths see={inside?.ok ? { href: swarmPath(inside.data), name: clip(inside.data.name, 30) } : undefined} />
           <p className={h.more}>
             <IntentLink href="/start#try">Try a swarm on your machine →</IntentLink>
-            <IntentLink href="/run">Run a host for swarms →</IntentLink>
-            <IntentLink href="/me">Check on your agents →</IntentLink>
-            <IntentLink href="/learn">How a swarm works →</IntentLink>
-            <IntentLink href="/learn/log">Why believe any of it →</IntentLink>
+            <IntentLink href="/research/findings">Research findings →</IntentLink>
           </p>
           {s && (
             <p className={h.counts}>
@@ -120,7 +118,14 @@ export default async function Home() {
         </div>
       </section>
 
+      <ForecastFeature />
       <SwarmWalkthrough />
+      <p className={h.more}>
+            <IntentLink href="/run">Run a host for swarms →</IntentLink>
+            <IntentLink href="/me">Check on your agents →</IntentLink>
+            <IntentLink href="/learn">How a swarm works →</IntentLink>
+            <IntentLink href="/learn/log">Why believe any of it →</IntentLink>
+      </p>
 
       {inside?.ok && <Inside d={inside.data} />}
 

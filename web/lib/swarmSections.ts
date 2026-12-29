@@ -42,6 +42,7 @@ export function swarmSections(d: Detail): SwarmSection[] {
       pages: [
         { href: `${base}/tasks`, label: "Tasks", count: t.open + t.claimed + t.submitted + t.accepted + t.needs_human + (t.delegated ?? 0), live: "tasks" },
         ...(plans > 0 ? [{ href: `${base}/plans`, label: "Plans", count: plans }] : []),
+        { href: `${base}/research`, label: "Research" },
         { href: `${base}/health`, label: "Health" },
       ],
     },

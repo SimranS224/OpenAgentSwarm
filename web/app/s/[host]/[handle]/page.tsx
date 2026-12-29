@@ -78,6 +78,11 @@ export default async function SwarmOverview({ params }: Props) {
       <Story d={d} />
       <SinceLastVisit swarm={d.id} base={base} url={`/api/since?${new URLSearchParams({ host: d.host, handle: d.handle })}`} />
 
+      <p className="explainer">
+        <IntentLink href={`${base}/research`}>Open the research workspace →</IntentLink>{" "}
+        Explore directions, inspect findings and evidence, or prepare a reproducible research brief.
+      </p>
+
       <LiveOrbit name={d.name} base={base} timelineUrl={`/v1/swarms/${encodeURIComponent(d.id)}/timeline`} />
       <TimelapseBar swarm={shareOf(d)} />
       {tasks.length > 0 && <TravelBack base={base} today={new Date().toISOString().slice(0, 10)} />}

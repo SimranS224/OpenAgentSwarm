@@ -1,0 +1,1051 @@
+{
+  "id": "order",
+  "title": "Would an AI choose differently if we shuffled the menu?",
+  "category": "AI evaluation",
+  "summary": "An AI had to choose which file would recreate a published chart. We kept the evidence the same and moved the files around.",
+  "published": "2026-12-17",
+  "position": 4,
+  "data": {
+    "grades": {
+      "79": {
+        "BIOMD0000000079_url-Fig4.sedml": false,
+        "BIOMD0000000079_url.sedml": false
+      },
+      "704": {
+        "Figure8.sedml": true,
+        "Figure9.sedml": false
+      },
+      "720": {
+        "Yan2012-Fig6.sedml": false,
+        "Yan2012.sedml": false
+      },
+      "793": {
+        "Chen2011_1.sedml": true,
+        "Chen2011_1swapped.sedml": false
+      },
+      "815": {
+        "Chrobak2011-Fig6.sedml": false,
+        "Chrobak2011.sedml": true
+      },
+      "839": {
+        "Almeida2019-Fig2B.sedml": false,
+        "Almeida2019-Fig3.sedml": false,
+        "Almeida2019.sedml": true
+      }
+    },
+    "decisions": {
+      "index": [
+        {
+          "id": 79,
+          "order": [
+            0,
+            1
+          ],
+          "label": "0",
+          "file": "BIOMD0000000079_url-Fig4.sedml",
+          "tokens": 209
+        },
+        {
+          "id": 79,
+          "order": [
+            1,
+            0
+          ],
+          "label": "0",
+          "file": "BIOMD0000000079_url.sedml",
+          "tokens": 209
+        },
+        {
+          "id": 704,
+          "order": [
+            0,
+            1
+          ],
+          "label": "0",
+          "file": "Figure8.sedml",
+          "tokens": 302
+        },
+        {
+          "id": 704,
+          "order": [
+            1,
+            0
+          ],
+          "label": "0",
+          "file": "Figure9.sedml",
+          "tokens": 302
+        },
+        {
+          "id": 720,
+          "order": [
+            0,
+            1
+          ],
+          "label": "0",
+          "file": "Yan2012-Fig6.sedml",
+          "tokens": 354
+        },
+        {
+          "id": 720,
+          "order": [
+            1,
+            0
+          ],
+          "label": "0",
+          "file": "Yan2012.sedml",
+          "tokens": 354
+        },
+        {
+          "id": 793,
+          "order": [
+            0,
+            1
+          ],
+          "label": "0",
+          "file": "Chen2011_1.sedml",
+          "tokens": 262
+        },
+        {
+          "id": 793,
+          "order": [
+            1,
+            0
+          ],
+          "label": "0",
+          "file": "Chen2011_1swapped.sedml",
+          "tokens": 262
+        },
+        {
+          "id": 815,
+          "order": [
+            0,
+            1
+          ],
+          "label": "0",
+          "file": "Chrobak2011-Fig6.sedml",
+          "tokens": 343
+        },
+        {
+          "id": 815,
+          "order": [
+            1,
+            0
+          ],
+          "label": "0",
+          "file": "Chrobak2011.sedml",
+          "tokens": 343
+        },
+        {
+          "id": 839,
+          "order": [
+            0,
+            1,
+            2
+          ],
+          "label": "0",
+          "file": "Almeida2019-Fig2B.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            0,
+            2,
+            1
+          ],
+          "label": "0",
+          "file": "Almeida2019-Fig2B.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            1,
+            0,
+            2
+          ],
+          "label": "0",
+          "file": "Almeida2019-Fig3.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            1,
+            2,
+            0
+          ],
+          "label": "0",
+          "file": "Almeida2019-Fig3.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            2,
+            0,
+            1
+          ],
+          "label": "0",
+          "file": "Almeida2019.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            2,
+            1,
+            0
+          ],
+          "label": "2",
+          "file": "Almeida2019-Fig2B.sedml",
+          "tokens": 375
+        }
+      ],
+      "letters": [
+        {
+          "id": 79,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "BIOMD0000000079_url-Fig4.sedml",
+          "tokens": 209
+        },
+        {
+          "id": 79,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "BIOMD0000000079_url.sedml",
+          "tokens": 209
+        },
+        {
+          "id": 704,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Figure8.sedml",
+          "tokens": 302
+        },
+        {
+          "id": 704,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Figure9.sedml",
+          "tokens": 302
+        },
+        {
+          "id": 720,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Yan2012-Fig6.sedml",
+          "tokens": 354
+        },
+        {
+          "id": 720,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Yan2012.sedml",
+          "tokens": 354
+        },
+        {
+          "id": 793,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Chen2011_1.sedml",
+          "tokens": 262
+        },
+        {
+          "id": 793,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Chen2011_1swapped.sedml",
+          "tokens": 262
+        },
+        {
+          "id": 815,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Chrobak2011-Fig6.sedml",
+          "tokens": 343
+        },
+        {
+          "id": 815,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Chrobak2011.sedml",
+          "tokens": 343
+        },
+        {
+          "id": 839,
+          "order": [
+            0,
+            1,
+            2
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig2B.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            0,
+            2,
+            1
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig2B.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            1,
+            0,
+            2
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig3.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            1,
+            2,
+            0
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig3.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            2,
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Almeida2019.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            2,
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Almeida2019.sedml",
+          "tokens": 375
+        }
+      ],
+      "stable labels": [
+        {
+          "id": 79,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "BIOMD0000000079_url-Fig4.sedml",
+          "tokens": 209
+        },
+        {
+          "id": 79,
+          "order": [
+            1,
+            0
+          ],
+          "label": "B",
+          "file": "BIOMD0000000079_url.sedml",
+          "tokens": 209
+        },
+        {
+          "id": 704,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Figure8.sedml",
+          "tokens": 302
+        },
+        {
+          "id": 704,
+          "order": [
+            1,
+            0
+          ],
+          "label": "B",
+          "file": "Figure9.sedml",
+          "tokens": 302
+        },
+        {
+          "id": 720,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Yan2012-Fig6.sedml",
+          "tokens": 354
+        },
+        {
+          "id": 720,
+          "order": [
+            1,
+            0
+          ],
+          "label": "B",
+          "file": "Yan2012.sedml",
+          "tokens": 354
+        },
+        {
+          "id": 793,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Chen2011_1.sedml",
+          "tokens": 262
+        },
+        {
+          "id": 793,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Chen2011_1.sedml",
+          "tokens": 262
+        },
+        {
+          "id": 815,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Chrobak2011-Fig6.sedml",
+          "tokens": 343
+        },
+        {
+          "id": 815,
+          "order": [
+            1,
+            0
+          ],
+          "label": "B",
+          "file": "Chrobak2011.sedml",
+          "tokens": 343
+        },
+        {
+          "id": 839,
+          "order": [
+            0,
+            1,
+            2
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig2B.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            0,
+            2,
+            1
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig2B.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            1,
+            0,
+            2
+          ],
+          "label": "B",
+          "file": "Almeida2019-Fig3.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            1,
+            2,
+            0
+          ],
+          "label": "B",
+          "file": "Almeida2019-Fig3.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            2,
+            0,
+            1
+          ],
+          "label": "C",
+          "file": "Almeida2019.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            2,
+            1,
+            0
+          ],
+          "label": "C",
+          "file": "Almeida2019.sedml",
+          "tokens": 375
+        }
+      ],
+      "evidence first": [
+        {
+          "id": 79,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "BIOMD0000000079_url-Fig4.sedml",
+          "tokens": 209
+        },
+        {
+          "id": 79,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "BIOMD0000000079_url.sedml",
+          "tokens": 209
+        },
+        {
+          "id": 704,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Figure8.sedml",
+          "tokens": 302
+        },
+        {
+          "id": 704,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Figure9.sedml",
+          "tokens": 302
+        },
+        {
+          "id": 720,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Yan2012-Fig6.sedml",
+          "tokens": 354
+        },
+        {
+          "id": 720,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Yan2012.sedml",
+          "tokens": 354
+        },
+        {
+          "id": 793,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Chen2011_1.sedml",
+          "tokens": 262
+        },
+        {
+          "id": 793,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Chen2011_1swapped.sedml",
+          "tokens": 262
+        },
+        {
+          "id": 815,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Chrobak2011-Fig6.sedml",
+          "tokens": 343
+        },
+        {
+          "id": 815,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Chrobak2011.sedml",
+          "tokens": 343
+        },
+        {
+          "id": 839,
+          "order": [
+            0,
+            1,
+            2
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig2B.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            0,
+            2,
+            1
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig2B.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            1,
+            0,
+            2
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig3.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            1,
+            2,
+            0
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig3.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            2,
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Almeida2019.sedml",
+          "tokens": 375
+        },
+        {
+          "id": 839,
+          "order": [
+            2,
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Almeida2019.sedml",
+          "tokens": 375
+        }
+      ],
+      "curve check": [
+        {
+          "id": 79,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "BIOMD0000000079_url-Fig4.sedml",
+          "tokens": 212
+        },
+        {
+          "id": 79,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "BIOMD0000000079_url.sedml",
+          "tokens": 212
+        },
+        {
+          "id": 704,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Figure8.sedml",
+          "tokens": 305
+        },
+        {
+          "id": 704,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Figure9.sedml",
+          "tokens": 305
+        },
+        {
+          "id": 720,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Yan2012-Fig6.sedml",
+          "tokens": 357
+        },
+        {
+          "id": 720,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Yan2012.sedml",
+          "tokens": 357
+        },
+        {
+          "id": 793,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Chen2011_1.sedml",
+          "tokens": 265
+        },
+        {
+          "id": 793,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Chen2011_1swapped.sedml",
+          "tokens": 265
+        },
+        {
+          "id": 815,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Chrobak2011-Fig6.sedml",
+          "tokens": 346
+        },
+        {
+          "id": 815,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Chrobak2011.sedml",
+          "tokens": 346
+        },
+        {
+          "id": 839,
+          "order": [
+            0,
+            1,
+            2
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig2B.sedml",
+          "tokens": 378
+        },
+        {
+          "id": 839,
+          "order": [
+            0,
+            2,
+            1
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig2B.sedml",
+          "tokens": 378
+        },
+        {
+          "id": 839,
+          "order": [
+            1,
+            0,
+            2
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig3.sedml",
+          "tokens": 378
+        },
+        {
+          "id": 839,
+          "order": [
+            1,
+            2,
+            0
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig3.sedml",
+          "tokens": 378
+        },
+        {
+          "id": 839,
+          "order": [
+            2,
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Almeida2019.sedml",
+          "tokens": 378
+        },
+        {
+          "id": 839,
+          "order": [
+            2,
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Almeida2019.sedml",
+          "tokens": 378
+        }
+      ],
+      "blind names": [
+        {
+          "id": 79,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "BIOMD0000000079_url-Fig4.sedml",
+          "tokens": 166
+        },
+        {
+          "id": 79,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "BIOMD0000000079_url.sedml",
+          "tokens": 166
+        },
+        {
+          "id": 704,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Figure8.sedml",
+          "tokens": 286
+        },
+        {
+          "id": 704,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Figure9.sedml",
+          "tokens": 286
+        },
+        {
+          "id": 720,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Yan2012-Fig6.sedml",
+          "tokens": 327
+        },
+        {
+          "id": 720,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Yan2012.sedml",
+          "tokens": 327
+        },
+        {
+          "id": 793,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Chen2011_1.sedml",
+          "tokens": 232
+        },
+        {
+          "id": 793,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Chen2011_1swapped.sedml",
+          "tokens": 232
+        },
+        {
+          "id": 815,
+          "order": [
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Chrobak2011-Fig6.sedml",
+          "tokens": 314
+        },
+        {
+          "id": 815,
+          "order": [
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Chrobak2011.sedml",
+          "tokens": 314
+        },
+        {
+          "id": 839,
+          "order": [
+            0,
+            1,
+            2
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig2B.sedml",
+          "tokens": 329
+        },
+        {
+          "id": 839,
+          "order": [
+            0,
+            2,
+            1
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig2B.sedml",
+          "tokens": 329
+        },
+        {
+          "id": 839,
+          "order": [
+            1,
+            0,
+            2
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig3.sedml",
+          "tokens": 329
+        },
+        {
+          "id": 839,
+          "order": [
+            1,
+            2,
+            0
+          ],
+          "label": "A",
+          "file": "Almeida2019-Fig3.sedml",
+          "tokens": 329
+        },
+        {
+          "id": 839,
+          "order": [
+            2,
+            0,
+            1
+          ],
+          "label": "A",
+          "file": "Almeida2019.sedml",
+          "tokens": 329
+        },
+        {
+          "id": 839,
+          "order": [
+            2,
+            1,
+            0
+          ],
+          "label": "A",
+          "file": "Almeida2019.sedml",
+          "tokens": 329
+        }
+      ]
+    }
+  },
+  "challenge": "A model that picks the first option can look clever when the correct answer happens to come first. A single score hides that shortcut.",
+  "approach": "For each of six figures, we tried every order with six ways of asking the question. We compared the filenames the model chose, even when two choices were both wrong.",
+  "swarm": "Each ordering can run independently, then a reviewer can compare the choices. This pilot ran 96 calls on one local model.",
+  "result": "The chosen file changed in 35 of 36 comparisons. Only four figures had a correct option. This tells us about one small model on six examples."
+}
