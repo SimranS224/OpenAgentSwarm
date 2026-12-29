@@ -169,6 +169,116 @@ func TestATakeoverTicksUpToDrandBeforeItServes(t *testing.T) {
 	}
 }
 
+// TestATakeoverAfterItsTermTicksBeforeEndingIt: under a committee, a takeover slower than a term leaves the new host's
+// term over before it serves. It logged epoch.end alone, which doesn't move the clock, so with every takeover that slow
+// no tenure ticked, the clock froze, and no vote's window ever closed. It now ticks at its term's last round first.
+func TestATakeoverAfterItsTermTicksBeforeEndingIt(t *testing.T) {
+	chain := beacon.NewSigner([]byte("a late takeover"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := uint64(2000)
+		if p := strings.TrimPrefix(r.URL.Path, "/public/"); p != "latest" {
+			fmt.Sscan(p, &n)
+		}
+		fmt.Fprintf(w, `{"round":%d,"randomness":"00","signature":"%x"}`, n, chain.Sign(n))
+	}))
+	defer srv.Close()
+	at := func(round uint64) drand.Beacon {
+		return drand.Beacon{Round: round, Signature: hex.EncodeToString(chain.Sign(round))}
+	}
+	old, err := New(Config{Dir: t.TempDir(), Name: "old.example", URL: "http://old.example", Key: proto.NewKey(),
+		AllowCreate: true, DisableTicks: true, DrandURL: "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, sbs := map[string][]byte{}, []state.Standby{}
+	for _, name := range []string{"member-a", "member-b"} {
+		key := proto.NewKey()
+		pub := ed25519.PrivateKey(key).Public().(ed25519.PublicKey)
+		vkey, err := sumdbnote.NewEd25519VerifierKey(name, pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys[name] = key
+		sbs = append(sbs, state.Standby{Name: name, URL: "http://" + name + ".example", Key: proto.DIDKey(pub), VKey: vkey})
+	}
+	g, err := proto.NewMessage("", state.Genesis{Kind: "swarm.genesis", Name: "late", Goal: "Take it over late",
+		Join: state.Join{Mode: "open"}, HostKey: old.HostKey(), Rules: 5,
+		Policy: state.Policy{Voting: "all", Standbys: sbs, Committee: &state.Committee{EpochRounds: 20},
+			Beacon: &state.Beacon{ChainHash: strings.Repeat("0b", 32), PublicKey: chain.PublicKeyHex(), Period: 3,
+				Scheme: beacon.Scheme}}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proto.Sign(&g, proto.Meta{Author: "founder", N: 1}, proto.NewKey()); err != nil {
+		t.Fatal(err)
+	}
+	s, err := old.Create(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.tickAt(at(1000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.endTerm(context.Background(), at(1020)); err != nil || s.st.Moving == nil {
+		t.Fatalf("the first host's term didn't end at round 1020: %v", err)
+	}
+	next := *s.st.Moving
+	base := s.log.Size()
+	root, err := s.log.Root(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exit, err := proto.NewMessage(s.ID, map[string]any{"oas": "host.exit", "swarm": s.ID, "tenure": 1,
+		"base_size": base, "base_root": base64.StdEncoding.EncodeToString(root[:]), "target": next,
+		"signatures": []proto.Message{}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proto.Sign(&exit, proto.Meta{Swarm: s.ID, Author: next.Name, N: 1}, keys[next.Name]); err != nil {
+		t.Fatal(err)
+	}
+
+	// The next member's term is rounds 1020 to 1040; drand is at 2000 when it takes over.
+	nh, err := New(Config{Dir: t.TempDir(), Name: next.Name + ".example", URL: next.URL, Key: keys[next.Name],
+		DrandURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ns, err := nh.Import(context.Background(), "late", func(yield func(Entry, error) bool) {
+		for i := range base {
+			if !yield(s.entry(i)) {
+				return
+			}
+		}
+	}, exit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for i := base + 1; i < ns.log.Size(); i++ {
+		e, err := ns.entry(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m proto.Message
+		if err := json.Unmarshal(e.Message, &m); err != nil {
+			t.Fatal(err)
+		}
+		a, _ := m.Action()
+		var x struct {
+			Round uint64 `json:"round"`
+		}
+		if err := a.Decode(&x); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%s %d", a.Kind, x.Round))
+	}
+	want := "[clock.tick 1039 epoch.end 2000]"
+	if fmt.Sprint(got) != want || ns.st.Round != 1039 {
+		t.Fatalf("the new host logged %v with its clock at %d, want %s", got, ns.st.Round, want)
+	}
+}
+
 // TestARetiredSwarmSavesNoHandovers: a swarm's handovers are built in the background (from Finalize, or a read of its
 // records), and a build can end after the host retired the swarm and moved its folder aside. Its save went to the
 // folder's old path, which is the next tenure's once the host takes the swarm over again there: the retired tenure's

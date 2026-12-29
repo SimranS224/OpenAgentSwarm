@@ -123,7 +123,7 @@ func TestCommitteeForcedRunLogsTheRelaysCopiesAsTheyAre(t *testing.T) {
 		}
 		sw.Refuse("alice", true)
 		_, err := alice.Send(ctx, map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "no"}, "", nil, "")
-		if err != nil && strings.Contains(err.Error(), "on the relay as entry") {
+		if onRelay(err) {
 			break
 		}
 		if err == nil {
@@ -330,7 +330,7 @@ func TestChaosMetadataForms(t *testing.T) {
 		var err error
 		for i := 0; i < 100; i++ {
 			if _, err = c.bridges["erin"].Send(ctx, map[string]any{"oas": "msg.post"}, text, nil, ""); err == nil ||
-				strings.Contains(err.Error(), "on the relay as entry") {
+				onRelay(err) {
 				return
 			}
 			time.Sleep(100 * time.Millisecond)

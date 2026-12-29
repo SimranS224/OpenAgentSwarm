@@ -40,7 +40,7 @@ func TestCommitteeReplacesARelayLostWhileAChangeWaits(t *testing.T) {
 	post := func() {
 		for _, b := range []*bridge.Bridge{fb, alice} {
 			if _, err := b.Send(ctx, map[string]any{"oas": "msg.post"}, fmt.Sprintf("%s's post %d",
-				b.Config().Agent, sent), nil, ""); err == nil || strings.Contains(err.Error(), "on the relay as entry") {
+				b.Config().Agent, sent), nil, ""); err == nil || onRelay(err) {
 				sent++
 			}
 		}
@@ -152,7 +152,7 @@ func TestCommitteeRelayAndBackupDownAcrossAHandoff(t *testing.T) {
 			post := func() {
 				for _, b := range members {
 					if _, err := b.Send(ctx, map[string]any{"oas": "msg.post"}, fmt.Sprintf("%s's post %d",
-						b.Config().Agent, sent), nil, ""); err == nil || strings.Contains(err.Error(), "on the relay as entry") {
+						b.Config().Agent, sent), nil, ""); err == nil || onRelay(err) {
 						sent++
 					}
 				}

@@ -51,6 +51,7 @@ type pendingMsg struct {
 	match      string // its proto.MatchID, which the log is searched for
 	n          uint64 // its place in its author's chain
 	relayIndex int64  // its relay entry, or -1 while the relay doesn't hold it
+	relay      string // the key of the relay that holds it, or "" when a bridge that didn't record it posted it
 	searched   int64  // how much of the log was looked through for it
 	// queued is when an exit queued it to send again (sendAgain), or zero: the rules' refusal drops it only resendGrace
 	// after that, on the relay or not.
@@ -383,7 +384,7 @@ func (b *Bridge) toRelay(ctx context.Context, m proto.Message, id string, cause 
 	if held == nil {
 		held = newPending(m, id, e.Index)
 	}
-	held.relayIndex = e.Index
+	held.relayIndex, held.relay = e.Index, rp.VKey
 	b.holdPending(held)
 	b.log.Printf("relay: posted %s as entry %d: %v", id, e.Index, cause)
 	if handing {
@@ -845,6 +846,7 @@ func noteOrigin(note string) string {
 type pendingFile struct {
 	Message    proto.Message `json:"message"`
 	RelayIndex int64         `json:"relay_index"`
+	Relay      string        `json:"relay,omitempty"`
 	Queued     time.Time     `json:"queued,omitzero"` // pendingMsg.queued
 	Later      []pendingFile `json:"later,omitempty"`
 }
@@ -894,9 +896,11 @@ func (b *Bridge) savePending(chain []*pendingMsg) error {
 			b.log.Printf("relay: %v", err)
 		}
 	} else {
-		f := pendingFile{Message: chain[0].m, RelayIndex: chain[0].relayIndex, Queued: chain[0].queued}
+		f := pendingFile{Message: chain[0].m, RelayIndex: chain[0].relayIndex, Relay: chain[0].relay,
+			Queued: chain[0].queued}
 		for _, p := range chain[1:] {
-			f.Later = append(f.Later, pendingFile{Message: p.m, RelayIndex: p.relayIndex, Queued: p.queued})
+			f.Later = append(f.Later, pendingFile{Message: p.m, RelayIndex: p.relayIndex, Relay: p.relay,
+				Queued: p.queued})
 		}
 		raw, _ := json.Marshal(f)
 		if err := durable.WriteFile(path, raw, 0o600); err != nil {
@@ -939,11 +943,11 @@ func (b *Bridge) loadPending() {
 		return
 	}
 	b.pending = newPending(f.Message, id, f.RelayIndex)
-	b.pending.queued = f.Queued
+	b.pending.relay, b.pending.queued = f.Relay, f.Queued
 	for _, l := range f.Later {
 		if id, _, err := proto.ID(l.Message); err == nil {
 			p := newPending(l.Message, id, l.RelayIndex)
-			p.queued = l.Queued
+			p.relay, p.queued = l.Relay, l.Queued
 			b.later = append(b.later, p)
 		}
 	}
@@ -999,10 +1003,44 @@ func (b *Bridge) flushPending(ctx context.Context) error {
 			b.mu.Unlock()
 		}
 		if !logged {
+			b.repostPending(ctx)
+			b.mu.Lock()
+			if b.pending != nil && b.pending.id == p.id {
+				p = b.pending
+			}
+			b.mu.Unlock()
 			return fmt.Errorf("your previous message is still waiting for the host; it is on the relay as entry %d",
 				p.relayIndex)
 		}
 		b.popPending(p.id, at)
+	}
+}
+
+// repostPending posts to the relay that orders the swarm now this member's pending messages that another relay took, in
+// chain order: the swarm changed relays before a host logged them. Without them on the new relay no host owes them, no
+// member can tell that one leaves them out, and none can log what the new relay holds of this member's after them.
+func (b *Bridge) repostPending(ctx context.Context) {
+	b.mu.Lock()
+	rp := b.orderingRelayLocked()
+	var moved []*pendingMsg
+	for _, p := range b.pendingChainLocked() {
+		if rp != nil && p.relayIndex >= 0 && p.relay != "" && p.relay != rp.VKey {
+			if _, logged := b.loggedMatchLocked(p.match, &p.searched); !logged {
+				moved = append(moved, p)
+			}
+		}
+	}
+	b.mu.Unlock()
+	for _, p := range moved {
+		e, err := b.postRelay(ctx, *rp, p.m, p.id)
+		if err != nil {
+			b.log.Printf("relay: %s doesn't take %s, which the relay before it held: %v", rp.Name, p.id, err)
+			return // the next pass goes on from here
+		}
+		q := *p
+		q.relayIndex, q.relay = e.Index, rp.VKey
+		b.holdPending(&q)
+		b.log.Printf("relay: posted %s to %s as entry %d: the relay before it held it", p.id, rp.Name, e.Index)
 	}
 }
 

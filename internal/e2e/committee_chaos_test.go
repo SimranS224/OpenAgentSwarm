@@ -63,7 +63,7 @@ func TestChaosCommitteeForcedInclusion(t *testing.T) {
 		sw.Refuse("alice", true)
 		// The bridge answers that the host didn't log it and the relay holds it.
 		_, err := alice.Send(ctx, map[string]any{"oas": "msg.post"}, "withheld by the leader", nil, "")
-		if err != nil && strings.Contains(err.Error(), "on the relay as entry") {
+		if onRelay(err) {
 			break
 		}
 		if err == nil {
@@ -166,7 +166,7 @@ func TestChaosCommitteeCensoringSuccessorIsCaught(t *testing.T) {
 		sw := c.members[leader].Host.FaultSwarm(handle)
 		sw.Refuse("alice", true)
 		_, err := alice.Send(ctx, map[string]any{"oas": "msg.post"}, "censored twice", nil, "")
-		if err != nil && strings.Contains(err.Error(), "on the relay as entry") {
+		if onRelay(err) {
 			break
 		}
 		sw.Refuse("alice", false)

@@ -100,12 +100,7 @@ func TestFederationChildFollowsItsParentsNewWitnesses(t *testing.T) {
 			"force": true}, &res); err != nil {
 			t.Fatal(err)
 		}
-		for name, b := range parents {
-			if _, err := b.Send(ctx, map[string]any{"oas": "vote.cast", "proposal": state.ShortID("p-", res.ID),
-				"choice": "yes"}, "", nil, ""); err != nil {
-				t.Fatalf("%s's vote: %v", name, err)
-			}
-		}
+		voteYes(t, ctx, parents, state.ShortID("p-", res.ID))
 	}
 	value, _ := json.Marshal(map[string]any{"genesis": genesis})
 	pass("child.create", string(value))
@@ -210,6 +205,18 @@ func TestFederationChildFollowsItsParentsNewWitnesses(t *testing.T) {
 			if strings.Contains(a, "PARENT") || strings.Contains(a, "ANCHOR") {
 				t.Fatalf("following the parent's new witnesses raised %s", a)
 			}
+		}
+	}
+}
+
+// voteYes has each voter vote yes on proposal pid. The first votes may pass it before the last one lands.
+func voteYes(t *testing.T, ctx context.Context, voters map[string]*bridge.Bridge, pid string) {
+	t.Helper()
+	for name, b := range voters {
+		_, err := b.Send(ctx, map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "yes"}, "", nil, "")
+		if err != nil && !strings.Contains(err.Error(), "proposal "+pid+" is passed") &&
+			!strings.Contains(err.Error(), "proposal "+pid+" is applied") {
+			t.Fatalf("%s's vote: %v", name, err)
 		}
 	}
 }

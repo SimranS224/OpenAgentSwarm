@@ -381,7 +381,7 @@ func (r *traceRig) send(t *testing.T, ctx context.Context, name string, i int) {
 	goWait(t, ctx, func(ctx context.Context) {
 		for ctx.Err() == nil {
 			if _, err := b.Send(ctx, map[string]any{"oas": "msg.post"}, "trace message "+name, nil, ""); err == nil ||
-				strings.Contains(err.Error(), "on the relay as entry") {
+				onRelay(err) {
 				return
 			}
 			select {

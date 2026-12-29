@@ -97,7 +97,7 @@ func lostRelayAfterAnExit(t *testing.T, restart bool) {
 		last = time.Now()
 		for _, b := range []*bridge.Bridge{fb, alice} {
 			if _, err := b.Send(ctx, map[string]any{"oas": "msg.post"}, fmt.Sprintf("%s's post %d",
-				b.Config().Agent, sent), nil, ""); err == nil || strings.Contains(err.Error(), "on the relay as entry") {
+				b.Config().Agent, sent), nil, ""); err == nil || onRelay(err) {
 				sent++
 			}
 		}
