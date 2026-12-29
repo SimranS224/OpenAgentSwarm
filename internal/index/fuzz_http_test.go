@@ -39,6 +39,7 @@ type httpRig struct {
 	files                              []string
 	founder, alice                     *bridge.Bridge
 	hostKey, hostVKey, hostURL         string
+	srv                                *httptest.Server
 }
 
 // rigFiles are what the accepted change writes.
@@ -214,7 +215,7 @@ func rigHost(f testing.TB, r *httpRig) (*host.Host, context.Context, *sync.WaitG
 	ctx, cancel := context.WithCancel(context.Background())
 	wg := &sync.WaitGroup{}
 	f.Cleanup(func() { cancel(); wg.Wait() })
-	r.hostURL = "http://" + srv.Listener.Addr().String()
+	r.hostURL, r.srv = "http://"+srv.Listener.Addr().String(), srv
 	h, err := host.New(host.Config{Dir: dir, Name: "fuzz-host", URL: r.hostURL, Key: proto.NewKey(),
 		DrandURL: drand.URL, AllowCreate: true, TickEvery: time.Second})
 	if err != nil {

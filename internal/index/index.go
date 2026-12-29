@@ -246,6 +246,11 @@ func (x *Index) Discover(ctx context.Context) {
 			for _, e := range errs {
 				x.Log.Printf("catalog %s: %v", h, e)
 			}
+			if len(errs) == 0 {
+				x.saveCatalog(h, found)
+			} else {
+				found = x.withSaved(h, found)
+			}
 			reads[i] = read{host: h, found: found, ok: len(errs) == 0, at: time.Now()}
 			if len(errs) > 0 {
 				reads[i].err = clip(errs[0].Error(), 300)
@@ -386,7 +391,12 @@ func accept(listed string, sw discover.Swarm) (host, handle string, ok bool) {
 
 // follow opens an agentless bridge for an open swarm and starts following its log.
 func (x *Index) follow(ctx context.Context, t *tracked) bool {
-	id, err := standby.Add(ctx, x.Dir, t.cat.URL+"#"+t.cat.ID)
+	// A swarm it kept a copy of before opens from that copy without asking its host, which may be down: the catalog
+	// read that listed it checked its card.
+	id, err := t.cat.ID, error(nil)
+	if _, serr := os.Stat(filepath.Join(x.Dir, "swarms", id, "config.json")); serr != nil || !swarmIDRe.MatchString(id) {
+		id, err = standby.Add(ctx, x.Dir, t.cat.URL+"#"+t.cat.ID)
+	}
 	if err == nil {
 		t.b, err = bridge.Open(filepath.Join(x.Dir, "swarms", id))
 	}
