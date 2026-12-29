@@ -97,8 +97,11 @@ type Index struct {
 	entries map[string]Host
 	// ready is set once a discovery has ended, every swarm it found to follow loaded; loading names the swarms being
 	// loaded, by id, with their host and handle, before the first discovery ends and as later ones find more.
-	ready   atomic.Bool
-	warmed  atomic.Bool // warm, as the last warm pass found it
+	ready  atomic.Bool
+	warmed atomic.Bool // warm, latched by a warm pass (noteWarm)
+	// readyAt is when the index became ready, and warmFor the swarms it followed then, which noteWarm waits for.
+	readyAt time.Time
+	warmFor map[string]bool
 	loading map[string]loadingSwarm
 	began   time.Time
 	// live counts what follow starts for each swarm, and Run's clock watch: Run returns once they have all ended, so
@@ -366,6 +369,12 @@ func (x *Index) settle(whole bool) {
 	}
 	x.mu.Lock()
 	n := len(x.swarms)
+	x.readyAt, x.warmFor = time.Now(), make(map[string]bool, n)
+	for id, t := range x.swarms {
+		if t.b != nil {
+			x.warmFor[id] = true
+		}
+	}
 	x.mu.Unlock()
 	x.ready.Store(true)
 	swarms := "swarms"

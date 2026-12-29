@@ -247,6 +247,11 @@ func TestReadyzWarm(t *testing.T) {
 	if x.warm() {
 		t.Fatal("warm with a governance replay that read nothing")
 	}
+	// Once warm, an index stays warm: a load balancer would otherwise turn every index of a build cold at once.
+	x.noteWarm()
+	if code, _ := get("/v1/readyz?warm=1"); code != http.StatusOK || !health().Warm {
+		t.Fatalf("an index once warm went cold: readyz?warm=1 %d", code)
+	}
 	x.mu.Lock()
 	tr.gov = kept
 	x.mu.Unlock()
@@ -289,12 +294,31 @@ func TestReadyzWarm(t *testing.T) {
 	}
 	defer behind.Close()
 	y := quiet(New(t.TempDir(), nil))
-	y.ready.Store(true)
 	settled := &govReplay{}
 	settled.settled.Store(true)
 	y.swarms[r.id] = &tracked{b: behind, gov: settled}
+	y.settle(true)
 	if y.warm() {
 		t.Fatal("warm with a copy that never read its host")
+	}
+	y.noteWarm()
+	if y.health().Warm {
+		t.Fatal("warm before WarmWait with a copy that never read its host")
+	}
+	// A host that never serves what it claims holds an index cold for WarmWait at most.
+	y.mu.Lock()
+	y.readyAt = time.Now().Add(-WarmWait)
+	y.mu.Unlock()
+	y.noteWarm()
+	if !y.health().Warm {
+		t.Fatal("still cold past WarmWait")
+	}
+	// A swarm followed after the index became ready isn't waited for, so every index finding it at once stays warm.
+	w := quiet(New(t.TempDir(), nil))
+	w.settle(true)
+	w.swarms[r.id] = &tracked{b: behind, gov: settled}
+	if !w.warm() {
+		t.Fatal("a swarm followed after the index became ready held it cold")
 	}
 	var g struct {
 		Reading bool `json:"reading"`
@@ -302,5 +326,37 @@ func TestReadyzWarm(t *testing.T) {
 	if code, body := get("/v1/swarms/" + r.id + "/governance"); code != http.StatusOK || json.Unmarshal(body, &g) != nil ||
 		g.Reading {
 		t.Fatalf("a governance read after warming: %d %s", code, body)
+	}
+}
+
+// TestWarmWith: what keeps one swarm from being warm. A replica behind a host that answers isn't, until it has held the
+// host's log once; one whose host isn't answering waits only for its replay; one on rules this build doesn't apply
+// waits for nothing.
+func TestWarmWith(t *testing.T) {
+	settled := &govReplay{}
+	settled.settled.Store(true)
+	for _, c := range []struct {
+		name string
+		p    bridge.Progress
+		g    *govReplay
+		want bool
+	}{
+		{"behind a host that answers", bridge.Progress{Entries: 3, HostSize: 10}, settled, false},
+		{"a host that claims entries it never serves", bridge.Progress{Entries: 0, HostSize: 1 << 40}, settled, false},
+		{"level, replayed", bridge.Progress{Entries: 10, HostSize: 10}, settled, true},
+		{"level, not replayed", bridge.Progress{Entries: 10, HostSize: 10}, &govReplay{}, false},
+		{"its host not answering, replayed", bridge.Progress{Entries: 3, Error: "dial tcp: connection refused"}, settled, true},
+		{"its host never answered", bridge.Progress{Error: "dial tcp: connection refused"}, nil, true},
+		{"on newer rules", bridge.Progress{Entries: 3, HostSize: 10, FrozenRules: 99, FrozenAt: 2}, nil, true},
+	} {
+		if got := (&tracked{}).warmWith(c.p, c.g); got != c.want {
+			t.Errorf("%s: warm %v, want %v", c.name, got, c.want)
+		}
+	}
+	// Level once, a replica stays level as its host's log grows ahead of it between reads.
+	tr := &tracked{}
+	tr.warmWith(bridge.Progress{Entries: 10, HostSize: 10}, settled)
+	if !tr.warmWith(bridge.Progress{Entries: 10, HostSize: 12}, settled) {
+		t.Error("a replica that held its host's log went cold as the log grew")
 	}
 }

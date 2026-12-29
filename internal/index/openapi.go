@@ -793,7 +793,7 @@ var fieldDocs = map[string]string{
 	"Health.ok":      `Always "yes".`,
 	"Health.ready":   "Whether the index has loaded the swarms it follows: read every host's catalog and replayed each swarm's log it keeps, or, when a catalog can't be read, waited two minutes from its start. Until it has, the directory and every read of a swarm answer 503 (Loading).",
 	"Health.loading": "How many swarms it is loading now: before it is ready, those the hosts' catalogs listed so far; after, any it has just begun to follow.",
-	"Health.warm":    "Whether a read finds every swarm the index follows as it should: ready, each swarm's copy of the log has caught up with its host since the index started (unless the host isn't answering), and each swarm's governance and people views have read the whole log, which takes minutes on a long one after a start. /v1/readyz?warm=1 answers 200 only once it is.",
+	"Health.warm":    "Whether a read finds the swarms the index followed when it became ready as it should: each one's copy of the log has caught up with its host since the index started (unless the host isn't answering), and its governance and people views have read the whole log, which takes minutes on a long one after a start. A swarm on rules newer than the index's build isn't waited for. Once true it stays true until the index stops, whatever swarms it follows later; it also turns true ten minutes after the index became ready, whichever swarms are still catching up. /v1/readyz?warm=1 answers 200 only once it is.",
 
 	"Stats.swarms":             "Swarms the index lists, followed or not.",
 	"Stats.followed":           "Swarms the index follows and checks.",

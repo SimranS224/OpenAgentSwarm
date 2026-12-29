@@ -1042,47 +1042,84 @@ func (x *Index) warmPass() bool {
 			all = all && g.settled.Load()
 		}
 	}
-	x.warmed.Store(x.warm())
+	x.noteWarm()
 	return all
 }
 
-// warm says whether a reader would find every followed swarm as it should: its replica has held its host's log since
-// the index began following it, unless its host isn't answering, its rules are ones this build applies, and its
-// governance replay is at the replica's head. /v1/readyz?warm=1 waits for it, so a failover or a rollout turns readers
-// to an index only once it is. It takes each bridge's lock, so health answers read what the last warm pass found.
-func (x *Index) warm() bool {
-	if !x.ready.Load() {
-		return false
+// WarmWait is the longest the swarms an index followed when it became ready hold up its being warm: past it,
+// /v1/readyz?warm=1 answers 200 with any still catching up or replaying, so a host that never serves what it claims
+// can't keep an index cold.
+const WarmWait = 10 * time.Minute
+
+// noteWarm latches the index warm once the swarms it followed when it became ready are, or WarmWait has passed: from
+// then on it stays warm until it stops. A swarm it begins to follow later, or one whose rules move past this build's,
+// never turns every index cold at once.
+func (x *Index) noteWarm() {
+	if x.warmed.Load() || !x.ready.Load() {
+		return
 	}
+	left := x.unwarmed()
 	x.mu.Lock()
-	list := make([]*tracked, 0, len(x.swarms))
-	for _, t := range x.swarms {
-		if t.b != nil {
-			list = append(list, t)
+	since := time.Since(x.readyAt)
+	x.mu.Unlock()
+	if len(left) > 0 && since < WarmWait {
+		return
+	}
+	x.warmed.Store(true)
+	if len(left) == 0 {
+		x.Log.Printf("warm %s after ready", since.Round(time.Second))
+		return
+	}
+	sort.Strings(left)
+	x.Log.Printf("warm %s after ready, without waiting longer for %d swarms still catching up or replaying: %s",
+		since.Round(time.Second), len(left), strings.Join(left, ", "))
+}
+
+// warm says whether a reader would find each swarm the index followed when it became ready as it should
+// (tracked.warmWith). It takes each bridge's lock, so health answers read what the last warm pass latched.
+func (x *Index) warm() bool {
+	return x.ready.Load() && len(x.unwarmed()) == 0
+}
+
+// unwarmed names the swarms the index followed when it became ready that aren't warm yet.
+func (x *Index) unwarmed() []string {
+	x.mu.Lock()
+	list := make(map[string]*tracked, len(x.warmFor))
+	for id := range x.warmFor {
+		if t := x.swarms[id]; t != nil && t.b != nil {
+			list[id] = t
 		}
 	}
 	x.mu.Unlock()
-	for _, t := range list {
+	var left []string
+	for id, t := range list {
 		p := t.b.Progress()
-		if p.FrozenRules != 0 {
-			return false
-		}
-		if p.HostSize > 0 && p.Entries >= p.HostSize {
-			t.level.Store(true)
-		} else if !t.level.Load() && p.Error == "" {
-			return false
-		}
-		if p.Entries == 0 {
-			continue // a host that never answered: nothing to read yet
-		}
 		x.mu.Lock()
 		g := t.gov
 		x.mu.Unlock()
-		if g == nil || !g.settled.Load() {
-			return false
+		if !t.warmWith(p, g) {
+			left = append(left, id)
 		}
 	}
-	return true
+	return left
+}
+
+// warmWith says whether a swarm is as a reader should find it: its replica has held its host's log since the index
+// began following it, unless its host isn't answering, and its governance replay is at the replica's head. A swarm on
+// rules this build doesn't apply holds up nothing: it reads as of its last rules on any index of this build.
+func (t *tracked) warmWith(p bridge.Progress, g *govReplay) bool {
+	if p.FrozenRules != 0 {
+		return true
+	}
+	if p.HostSize > 0 && p.Entries >= p.HostSize {
+		t.level.Store(true)
+	} else if !t.level.Load() && p.Error == "" {
+		return false
+	}
+	if p.Entries == 0 {
+		return true // a host that never answered: nothing to read yet
+	}
+	return g != nil && g.settled.Load()
 }
 
 // serveGovernance answers GET /v1/swarms/{id}/governance: the replay taken on first, then the view kept for what it
