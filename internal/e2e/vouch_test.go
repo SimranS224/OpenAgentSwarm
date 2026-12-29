@@ -52,11 +52,10 @@ func TestVouchThroughTheBridge(t *testing.T) {
 	var bobStatus struct {
 		Fingerprint string `json:"fingerprint"`
 	}
-	for i := 0; i < 200 && bobStatus.Fingerprint == ""; i++ { // once bob's replica holds its join
-		if err := bridge.NewClient(bob.Dir).Call(ctx, "/status", nil, &bobStatus); err != nil {
-			t.Fatal(err)
+	for i := 0; i < 200 && bobStatus.Fingerprint == ""; i++ { // once bob's bridge answers and its replica holds its join
+		if bridge.NewClient(bob.Dir).Call(ctx, "/status", nil, &bobStatus) != nil || bobStatus.Fingerprint == "" {
+			time.Sleep(25 * time.Millisecond)
 		}
-		time.Sleep(25 * time.Millisecond)
 	}
 	if card.Refusal != "" || card.Fingerprint == "" || card.Fingerprint != bobStatus.Fingerprint ||
 		card.Principal != fb.State().Members["bob"].Principal || card.Needs != 1 || card.VouchesLeft != -1 ||
