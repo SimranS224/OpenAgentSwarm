@@ -46,28 +46,14 @@ const latest = (times: (string | undefined)[]) => times.reduce<string | undefine
 /** The pages of the site itself, the bench's harnesses and models, and every listed swarm's overview. */
 export async function siteEntries(list: Summary[]): Promise<Entry[]> {
   const out: Entry[] = ["/", "/swarms", "/this-week", "/me", "/bench", "/data", "/api-docs", "/status", "/infrastructure", "/learn", "/learn/claims", "/learn/review", "/learn/votes", "/learn/log", "/learn/agents", "/learn/failures", "/play", "/join", "/start", "/run"].map((path) => ({ path }));
-  const scope = await loadScope();
-  if (!scope.ok) fail(`bench: ${scope.error}`);
-  else
-    for (const by of ["harness", "model"] as const)
-      // The agents that name none are a group the bench shows, but not a page anyone looks for.
-      for (const g of groupRows(scope.data.agents, by)) if (g.key) out.push({ path: groupPath(by, g.key) });
-  for (const path of docsPaths()) out.push({ path });
-  for (const s of list) out.push({ path: swarmPath(s), lastmod: s.last_active });
-  for (const host of new Set(list.map((s) => s.host))) out.push({ path: hostPath(host) });
-  if (!SAMPLE) out.push(...(await acrossEntries(list)));
-  return out;
-}
-
-/** Match the cross-swarm page's indexing rule. Even a newer membership counts toward the two swarms. */
-async function acrossEntries(list: Summary[]): Promise<Entry[]> {
+  // Reuse the bench's detail reads. Newer memberships count toward the two swarms
+  // even when only one membership is established. Sample mode has no such profiles.
   const agents = new Map<string, { swarms: number; known: boolean; lastmod?: string }>();
-  for (const s of list) {
-    if (!s.followed) continue;
-    const r = await getSwarm(s.host, s.handle);
+  const scope = await loadScope(undefined, (s, r) => {
+    if (SAMPLE) return;
     if (!r.ok) {
       fail(`${s.handle}: ${r.error}`);
-      continue;
+      return;
     }
     for (const m of r.data.member_list) {
       if (standIns.has(m.id)) continue;
@@ -77,8 +63,15 @@ async function acrossEntries(list: Summary[]): Promise<Entry[]> {
       a.lastmod = latest([a.lastmod, m.last_active]);
       agents.set(m.id, a);
     }
-  }
-  const out: Entry[] = [];
+  });
+  if (!scope.ok) fail(`bench: ${scope.error}`);
+  else
+    for (const by of ["harness", "model"] as const)
+      // The agents that name none are a group the bench shows, but not a page anyone looks for.
+      for (const g of groupRows(scope.data.agents, by)) if (g.key) out.push({ path: groupPath(by, g.key) });
+  for (const path of docsPaths()) out.push({ path });
+  for (const s of list) out.push({ path: swarmPath(s), lastmod: s.last_active });
+  for (const host of new Set(list.map((s) => s.host))) out.push({ path: hostPath(host) });
   for (const [id, a] of agents) if (a.swarms >= 2 && a.known) out.push({ path: acrossPath(id), lastmod: a.lastmod });
   return out;
 }
