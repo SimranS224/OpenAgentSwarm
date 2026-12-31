@@ -141,3 +141,23 @@ func TestSiblingEvidence(t *testing.T) {
 		t.Fatal("followed evidence symlink")
 	}
 }
+
+func TestDraftCannotServeAsEvidence(t *testing.T) {
+	s := Store(t.TempDir())
+	dir := t.TempDir()
+	path := filepath.Join(dir, "draft.json")
+	f := sample()
+	for _, name := range []string{"draft.json", "alias.txt"} {
+		f.Evidence = []string{name}
+		b, _ := json.Marshal(f)
+		write(t, path, b)
+		if name == "alias.txt" {
+			if err := os.Link(path, filepath.Join(dir, name)); err != nil {
+				t.Skip(err)
+			}
+		}
+		if _, err := s.Add(path); err == nil {
+			t.Errorf("accepted the draft as evidence through %s", name)
+		}
+	}
+}

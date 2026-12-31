@@ -30,7 +30,8 @@ Reimporting the same draft and bytes gives the same ID. A changed claim or chang
 evidence gives a different ID. The empty source object denotes a local draft.
 
 Use a UTF-8 JSON file up to 32 KiB with the fields above. Include one to sixteen
-nonempty regular files in the same directory, each up to 8 MiB. Symlinks are rejected.
+nonempty regular files in the same directory, each up to 8 MiB. Symlinks and files that refer
+to the draft itself are rejected.
 Choose observation, lemma, method, hypothesis, counterexample, negative, question or
 verifier for the kind. Split labels (research, train, holdout) describe intended use.
 All splits appear in local search. No automatic training or publication occurs.

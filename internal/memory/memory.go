@@ -104,7 +104,7 @@ func (f Finding) validate() error {
 const maxEvidence = 8 << 20
 
 // read bounds the allocation before reading, including when the file grows.
-func read(root *os.Root, name string, limit int64) ([]byte, error) {
+func read(root *os.Root, name string, limit int64, draft os.FileInfo) ([]byte, error) {
 	info, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
@@ -117,6 +117,15 @@ func read(root *os.Root, name string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
+	if draft != nil {
+		actual, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if os.SameFile(actual, draft) {
+			return nil, errors.New("a draft cannot be its own evidence")
+		}
+	}
 	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, err
@@ -134,7 +143,11 @@ func (s Store) Add(path string) (string, error) {
 		return "", err
 	}
 	defer root.Close()
-	data, err := read(root, filepath.Base(path), 32768)
+	draft, err := root.Lstat(filepath.Base(path))
+	if err != nil {
+		return "", err
+	}
+	data, err := read(root, filepath.Base(path), 32768, nil)
 	if err != nil {
 		return "", err
 	}
@@ -161,7 +174,7 @@ func (s Store) Add(path string) (string, error) {
 	}
 	r := Record{Finding: f, Files: map[string]string{}}
 	for _, name := range f.Evidence {
-		b, err := read(root, name, maxEvidence)
+		b, err := read(root, name, maxEvidence, draft)
 		if err != nil {
 			return "", err
 		}
@@ -197,7 +210,7 @@ func (s Store) record(id string) (Record, error) {
 		return r, err
 	}
 	defer root.Close()
-	b, err := read(root, id+".json", 256<<10)
+	b, err := read(root, id+".json", 256<<10, nil)
 	if err != nil {
 		return r, err
 	}
@@ -232,7 +245,7 @@ func (s Store) Verify(id string) error {
 			if !digest(hash) {
 				return fmt.Errorf("invalid digest for %q", name)
 			}
-			b, err := read(root, hash, maxEvidence)
+			b, err := read(root, hash, maxEvidence, nil)
 			if err != nil {
 				return err
 			}
