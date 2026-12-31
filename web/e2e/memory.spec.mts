@@ -56,6 +56,8 @@ test("invalid files preserve the current catalog", async ({ page }) => {
   const main = page.locator("main");
   const input = main.locator('input[type=file]');
   for (const data of [{}, demo.concat(demo), [{...demo[0], evidence: ["../private"]}],
+      [{...demo[0], evidence: ["finding.json"]}], [{...demo[0], evidence: ["same", "same"]}],
+      [{...demo[0], depends_on: Array(33).fill(demo[1].id)}],
       [{...demo[0], contradicts: "bad"}], Array(5001).fill(demo[0])]) {
     await input.setInputFiles(file(data));
     await expect(main.getByRole("alert")).toBeVisible();

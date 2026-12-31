@@ -24,7 +24,7 @@ type Catalog = { records: Item[]; hidden: Set<string> };
 const kinds = ["observation", "lemma", "method", "hypothesis", "counterexample", "negative", "question", "verifier"];
 const isID = (v: unknown) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
 const text = (v: unknown) => typeof v === "string" && v.trim().length > 0;
-const refs = (v: unknown) => v === undefined || (Array.isArray(v) && v.every(isID));
+const refs = (v: unknown) => v === undefined || (Array.isArray(v) && v.length <= 32 && v.every(isID));
 const normalized = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
 
 // Keep only fields used by the viewer. Source identities, principals and
@@ -41,8 +41,8 @@ function readGraph(raw: string): Catalog {
       ![r.claim, r.conditions, r.method, r.license].every(text) ||
       !Array.isArray(r.tags) || !r.tags.length || !r.tags.every((t: unknown) => typeof t === "string") ||
       !Array.isArray(r.evidence) || !r.evidence.length || r.evidence.length > 16 ||
-      !r.evidence.every((f: unknown) => typeof f === "string" && f && !/[/:\\]/.test(f) && ![".", ".."].includes(f)) ||
-      !refs(r.depends_on) ||
+      !r.evidence.every((f: unknown) => typeof f === "string" && f && !/[/:\\]/.test(f) && ![".", "..", "finding.json"].includes(f)) ||
+      new Set(r.evidence).size !== r.evidence.length || !refs(r.depends_on) ||
       (r.contradicts !== undefined && !isID(r.contradicts)) ||
       (r.supersedes !== undefined && !isID(r.supersedes))) throw Error();
     seen.add(r.id);
